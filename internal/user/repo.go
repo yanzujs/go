@@ -3,14 +3,17 @@ package user
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"gindemo/internal/platform/sqlutil"
 )
 
 const (
-	userColumns = `id, name, created_at, updated_at`
+	userColumns = `id, name, version, created_at, updated_at`
 	insertUser  = `INSERT INTO users (name) VALUES ($1) RETURNING ` + userColumns
 )
 
@@ -21,12 +24,6 @@ type Repo struct {
 
 func NewRepo(pool *pgxpool.Pool) *Repo {
 	return &Repo{pool: pool}
-}
-
-// likePattern 把用户输入转成 ILIKE 模式，并转义 % _ \，避免它们被当成通配符。
-func likePattern(q string) string {
-	r := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
-	return "%" + r.Replace(q) + "%"
 }
 
 // orderClause 只接受白名单里的列和方向，绝不把用户输入直接拼进 SQL。
@@ -51,34 +48,34 @@ func orderClause(sortBy, order string) string {
 // List 返回一页数据和过滤后的总条数。
 // 总条数与分页数据分两次查询，逻辑直白，也避免窗口函数在空页时的边界问题。
 func (r *Repo) List(ctx context.Context, f ListFilter) ([]User, int, error) {
-	pattern := likePattern(f.Query)
+	pattern := sqlutil.LikePattern(f.Query)
 
 	var total int
 	if err := r.pool.QueryRow(ctx,
 		`SELECT COUNT(*) FROM users WHERE name ILIKE $1 ESCAPE '\'`, pattern,
 	).Scan(&total); err != nil {
-		return nil, 0, err
+		return nil, 0, fmt.Errorf("统计用户总数: %w", err)
 	}
 
 	query := `SELECT ` + userColumns + ` FROM users WHERE name ILIKE $1 ESCAPE '\' ORDER BY ` +
 		orderClause(f.SortBy, f.Order) + ` LIMIT $2 OFFSET $3`
 	rows, err := r.pool.Query(ctx, query, pattern, f.Limit, f.Offset)
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, fmt.Errorf("查询用户列表: %w", err)
 	}
 	defer rows.Close()
 
 	users := make([]User, 0, f.Limit)
 	for rows.Next() {
 		var u User
-		if err := rows.Scan(&u.ID, &u.Name, &u.CreatedAt, &u.UpdatedAt); err != nil {
-			return nil, 0, err
+		if err := rows.Scan(&u.ID, &u.Name, &u.Version, &u.CreatedAt, &u.UpdatedAt); err != nil {
+			return nil, 0, fmt.Errorf("扫描用户行: %w", err)
 		}
 		users = append(users, u)
 	}
 	// 遍历结束后一定要检查 rows.Err()，否则会漏掉中途的错误
 	if err := rows.Err(); err != nil {
-		return nil, 0, err
+		return nil, 0, fmt.Errorf("遍历用户行: %w", err)
 	}
 	return users, total, nil
 }
@@ -87,14 +84,14 @@ func (r *Repo) Get(ctx context.Context, id int64) (*User, error) {
 	var u User
 	err := r.pool.QueryRow(ctx,
 		`SELECT `+userColumns+` FROM users WHERE id = $1`, id,
-	).Scan(&u.ID, &u.Name, &u.CreatedAt, &u.UpdatedAt)
+	).Scan(&u.ID, &u.Name, &u.Version, &u.CreatedAt, &u.UpdatedAt)
 
 	// "查无此人"是业务语义，翻译成领域错误再往上抛
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
 	}
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("查询用户 %d: %w", id, err)
 	}
 	return &u, nil
 }
@@ -102,33 +99,48 @@ func (r *Repo) Get(ctx context.Context, id int64) (*User, error) {
 func (r *Repo) Create(ctx context.Context, name string) (*User, error) {
 	var u User
 	err := r.pool.QueryRow(ctx, insertUser, name).
-		Scan(&u.ID, &u.Name, &u.CreatedAt, &u.UpdatedAt)
+		Scan(&u.ID, &u.Name, &u.Version, &u.CreatedAt, &u.UpdatedAt)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("创建用户: %w", err)
 	}
 	return &u, nil
 }
 
-func (r *Repo) Update(ctx context.Context, id int64, name string) (*User, error) {
+// Update 用乐观锁实现：只有客户端手里的版本和库里一致才更新。
+// WHERE 里带 version 是原子操作，两个并发请求不可能都成功。
+func (r *Repo) Update(ctx context.Context, id int64, name string, version int64) (*User, error) {
 	var u User
 	err := r.pool.QueryRow(ctx,
-		`UPDATE users SET name = $1, updated_at = now() WHERE id = $2 RETURNING `+userColumns,
-		name, id,
-	).Scan(&u.ID, &u.Name, &u.CreatedAt, &u.UpdatedAt)
+		`UPDATE users
+		 SET name = $1, version = version + 1, updated_at = now()
+		 WHERE id = $2 AND version = $3
+		 RETURNING `+userColumns,
+		name, id, version,
+	).Scan(&u.ID, &u.Name, &u.Version, &u.CreatedAt, &u.UpdatedAt)
 
+	if err == nil {
+		return &u, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return nil, fmt.Errorf("更新用户 %d: %w", id, err)
+	}
+
+	// 一行都没更新到，有两种可能：人不存在，或版本对不上。再查一次区分。
+	var current int64
+	err = r.pool.QueryRow(ctx, `SELECT version FROM users WHERE id = $1`, id).Scan(&current)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
 	}
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("查询用户 %d 的版本: %w", id, err)
 	}
-	return &u, nil
+	return nil, &ConflictError{CurrentVersion: current}
 }
 
 func (r *Repo) Delete(ctx context.Context, id int64) error {
 	tag, err := r.pool.Exec(ctx, `DELETE FROM users WHERE id = $1`, id)
 	if err != nil {
-		return err
+		return fmt.Errorf("删除用户 %d: %w", id, err)
 	}
 	if tag.RowsAffected() == 0 {
 		return ErrNotFound
@@ -140,7 +152,7 @@ func (r *Repo) Delete(ctx context.Context, id int64) error {
 func (r *Repo) CreateBatch(ctx context.Context, names []string) ([]User, error) {
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("开启事务: %w", err)
 	}
 	// Commit 之后再 Rollback 会返回 ErrTxClosed，忽略即可；
 	// 这个 defer 保证任何提前 return 都会回滚，不会留下半截数据。
@@ -150,15 +162,15 @@ func (r *Repo) CreateBatch(ctx context.Context, names []string) ([]User, error) 
 	for _, name := range names {
 		var u User
 		err := tx.QueryRow(ctx, insertUser, name).
-			Scan(&u.ID, &u.Name, &u.CreatedAt, &u.UpdatedAt)
+			Scan(&u.ID, &u.Name, &u.Version, &u.CreatedAt, &u.UpdatedAt)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("批量插入 %q: %w", name, err)
 		}
 		users = append(users, u)
 	}
 
 	if err := tx.Commit(ctx); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("提交事务: %w", err)
 	}
 	return users, nil
 }

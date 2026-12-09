@@ -9,14 +9,18 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 )
 
 // fakeRepo 证明 Repoer 接口的价值：不连数据库就能测 handler + service。
+// 它自己也实现了乐观锁语义，才能测出 409。
 type fakeRepo struct {
-	users  map[int64]*User
-	nextID int64
+	users       map[int64]*User
+	nextID      int64
+	getCalls    int
+	updateCalls int
 }
 
 func newFakeRepo() *fakeRepo {
@@ -50,6 +54,7 @@ func (f *fakeRepo) List(_ context.Context, filter ListFilter) ([]User, int, erro
 }
 
 func (f *fakeRepo) Get(_ context.Context, id int64) (*User, error) {
+	f.getCalls++
 	u, ok := f.users[id]
 	if !ok {
 		return nil, ErrNotFound
@@ -58,18 +63,23 @@ func (f *fakeRepo) Get(_ context.Context, id int64) (*User, error) {
 }
 
 func (f *fakeRepo) Create(_ context.Context, name string) (*User, error) {
-	u := &User{ID: f.nextID, Name: name}
+	u := &User{ID: f.nextID, Name: name, Version: 1}
 	f.nextID++
 	f.users[u.ID] = u
 	return u, nil
 }
 
-func (f *fakeRepo) Update(_ context.Context, id int64, name string) (*User, error) {
+func (f *fakeRepo) Update(_ context.Context, id int64, name string, version int64) (*User, error) {
+	f.updateCalls++
 	u, ok := f.users[id]
 	if !ok {
 		return nil, ErrNotFound
 	}
+	if u.Version != version {
+		return nil, &ConflictError{CurrentVersion: u.Version}
+	}
 	u.Name = name
+	u.Version++
 	return u, nil
 }
 
@@ -93,10 +103,15 @@ func (f *fakeRepo) CreateBatch(ctx context.Context, names []string) ([]User, err
 	return out, nil
 }
 
-func newTestRouter(repo Repoer) *gin.Engine {
+// newTestRouter 顺手注册 Close 清理，否则每个测试都会留下一个后台清理 goroutine。
+func newTestRouter(t *testing.T, repo Repoer) *gin.Engine {
+	t.Helper()
 	gin.SetMode(gin.TestMode)
+	svc := NewService(repo, newMemCache(time.Minute))
+	t.Cleanup(svc.Close)
+
 	r := gin.New()
-	NewHandler(NewService(repo)).Register(r.Group("/api"))
+	NewHandler(svc).Register(r.Group("/api"))
 	return r
 }
 
@@ -114,7 +129,7 @@ func do(r *gin.Engine, method, path, body string) *httptest.ResponseRecorder {
 }
 
 func TestGetUserNotFound(t *testing.T) {
-	r := newTestRouter(newFakeRepo())
+	r := newTestRouter(t, newFakeRepo())
 
 	w := do(r, http.MethodGet, "/api/users/99", "")
 
@@ -124,7 +139,7 @@ func TestGetUserNotFound(t *testing.T) {
 }
 
 func TestGetUserBadID(t *testing.T) {
-	r := newTestRouter(newFakeRepo())
+	r := newTestRouter(t, newFakeRepo())
 
 	w := do(r, http.MethodGet, "/api/users/abc", "")
 
@@ -135,7 +150,7 @@ func TestGetUserBadID(t *testing.T) {
 
 func TestCreateUserTrimsName(t *testing.T) {
 	repo := newFakeRepo()
-	r := newTestRouter(repo)
+	r := newTestRouter(t, repo)
 
 	w := do(r, http.MethodPost, "/api/users", `{"name":"  alice  "}`)
 
@@ -149,7 +164,7 @@ func TestCreateUserTrimsName(t *testing.T) {
 
 func TestCreateUserBlankName(t *testing.T) {
 	repo := newFakeRepo()
-	r := newTestRouter(repo)
+	r := newTestRouter(t, repo)
 
 	w := do(r, http.MethodPost, "/api/users", `{"name":"   "}`)
 
@@ -162,7 +177,7 @@ func TestCreateUserBlankName(t *testing.T) {
 }
 
 func TestCreateUserNameTooLong(t *testing.T) {
-	r := newTestRouter(newFakeRepo())
+	r := newTestRouter(t, newFakeRepo())
 
 	body := fmt.Sprintf(`{"name":%q}`, strings.Repeat("a", 51))
 	w := do(r, http.MethodPost, "/api/users", body)
@@ -173,7 +188,7 @@ func TestCreateUserNameTooLong(t *testing.T) {
 }
 
 func TestDeleteUserNotFound(t *testing.T) {
-	r := newTestRouter(newFakeRepo())
+	r := newTestRouter(t, newFakeRepo())
 
 	w := do(r, http.MethodDelete, "/api/users/42", "")
 
@@ -184,10 +199,11 @@ func TestDeleteUserNotFound(t *testing.T) {
 
 func TestPatchUser(t *testing.T) {
 	repo := newFakeRepo()
-	r := newTestRouter(repo)
+	r := newTestRouter(t, repo)
 	u, _ := repo.Create(context.Background(), "alice")
 
-	w := do(r, http.MethodPatch, fmt.Sprintf("/api/users/%d", u.ID), `{"name":"bob"}`)
+	body := fmt.Sprintf(`{"name":"bob","version":%d}`, u.Version)
+	w := do(r, http.MethodPatch, fmt.Sprintf("/api/users/%d", u.ID), body)
 
 	if w.Code != http.StatusOK {
 		t.Fatalf("状态码 = %d, 期望 %d, body=%s", w.Code, http.StatusOK, w.Body)
@@ -195,14 +211,60 @@ func TestPatchUser(t *testing.T) {
 	if repo.users[u.ID].Name != "bob" {
 		t.Fatalf("名字没有更新: %+v", repo.users[u.ID])
 	}
+	if repo.users[u.ID].Version != 2 {
+		t.Fatalf("版本号应该 +1: %+v", repo.users[u.ID])
+	}
+}
+
+func TestPatchUserConflict(t *testing.T) {
+	repo := newFakeRepo()
+	r := newTestRouter(t, repo)
+	u, _ := repo.Create(context.Background(), "alice")
+
+	// 第一次：版本 1 → 2，成功
+	w := do(r, http.MethodPatch, fmt.Sprintf("/api/users/%d", u.ID), `{"name":"bob","version":1}`)
+	if w.Code != http.StatusOK {
+		t.Fatalf("第一次更新应成功, 状态码 = %d, body=%s", w.Code, w.Body)
+	}
+
+	// 第二次：还拿着旧版本 1，应该冲突
+	w = do(r, http.MethodPatch, fmt.Sprintf("/api/users/%d", u.ID), `{"name":"carol","version":1}`)
+	if w.Code != http.StatusConflict {
+		t.Fatalf("状态码 = %d, 期望 %d, body=%s", w.Code, http.StatusConflict, w.Body)
+	}
+	if repo.users[u.ID].Name != "bob" {
+		t.Fatalf("冲突时不应覆盖别人的修改: %+v", repo.users[u.ID])
+	}
+
+	var got struct {
+		CurrentVersion int64 `json:"current_version"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+		t.Fatalf("解析响应失败: %v", err)
+	}
+	if got.CurrentVersion != 2 {
+		t.Fatalf("current_version = %d, 期望 2, body=%s", got.CurrentVersion, w.Body)
+	}
+}
+
+func TestPatchUserMissingVersion(t *testing.T) {
+	repo := newFakeRepo()
+	r := newTestRouter(t, repo)
+	u, _ := repo.Create(context.Background(), "alice")
+
+	w := do(r, http.MethodPatch, fmt.Sprintf("/api/users/%d", u.ID), `{"name":"bob"}`)
+
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("状态码 = %d, 期望 %d, body=%s", w.Code, http.StatusBadRequest, w.Body)
+	}
 }
 
 func TestPatchUserMissingName(t *testing.T) {
 	repo := newFakeRepo()
-	r := newTestRouter(repo)
+	r := newTestRouter(t, repo)
 	u, _ := repo.Create(context.Background(), "alice")
 
-	w := do(r, http.MethodPatch, fmt.Sprintf("/api/users/%d", u.ID), `{}`)
+	w := do(r, http.MethodPatch, fmt.Sprintf("/api/users/%d", u.ID), `{"version":1}`)
 
 	if w.Code != http.StatusBadRequest {
 		t.Fatalf("状态码 = %d, 期望 %d, body=%s", w.Code, http.StatusBadRequest, w.Body)
@@ -213,9 +275,9 @@ func TestPatchUserMissingName(t *testing.T) {
 }
 
 func TestPatchUserNotFound(t *testing.T) {
-	r := newTestRouter(newFakeRepo())
+	r := newTestRouter(t, newFakeRepo())
 
-	w := do(r, http.MethodPatch, "/api/users/999", `{"name":"bob"}`)
+	w := do(r, http.MethodPatch, "/api/users/999", `{"name":"bob","version":1}`)
 
 	if w.Code != http.StatusNotFound {
 		t.Fatalf("状态码 = %d, 期望 %d, body=%s", w.Code, http.StatusNotFound, w.Body)
@@ -229,7 +291,7 @@ func TestListPagination(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	r := newTestRouter(repo)
+	r := newTestRouter(t, repo)
 
 	w := do(r, http.MethodGet, "/api/users?limit=2&offset=1", "")
 
@@ -250,7 +312,7 @@ func TestListPagination(t *testing.T) {
 }
 
 func TestListInvalidLimit(t *testing.T) {
-	r := newTestRouter(newFakeRepo())
+	r := newTestRouter(t, newFakeRepo())
 
 	w := do(r, http.MethodGet, "/api/users?limit=1000", "")
 
@@ -260,7 +322,7 @@ func TestListInvalidLimit(t *testing.T) {
 }
 
 func TestListInvalidSort(t *testing.T) {
-	r := newTestRouter(newFakeRepo())
+	r := newTestRouter(t, newFakeRepo())
 
 	w := do(r, http.MethodGet, "/api/users?sort=passwd", "")
 
@@ -271,7 +333,7 @@ func TestListInvalidSort(t *testing.T) {
 
 func TestCreateBatch(t *testing.T) {
 	repo := newFakeRepo()
-	r := newTestRouter(repo)
+	r := newTestRouter(t, repo)
 
 	w := do(r, http.MethodPost, "/api/users/batch", `{"names":["alice","bob"]}`)
 
@@ -292,7 +354,7 @@ func TestCreateBatch(t *testing.T) {
 }
 
 func TestCreateBatchEmpty(t *testing.T) {
-	r := newTestRouter(newFakeRepo())
+	r := newTestRouter(t, newFakeRepo())
 
 	w := do(r, http.MethodPost, "/api/users/batch", `{"names":[]}`)
 
@@ -303,7 +365,7 @@ func TestCreateBatchEmpty(t *testing.T) {
 
 func TestCreateBatchInvalidItem(t *testing.T) {
 	repo := newFakeRepo()
-	r := newTestRouter(repo)
+	r := newTestRouter(t, repo)
 
 	w := do(r, http.MethodPost, "/api/users/batch", `{"names":["ok","   "]}`)
 
@@ -312,5 +374,67 @@ func TestCreateBatchInvalidItem(t *testing.T) {
 	}
 	if len(repo.users) != 0 {
 		t.Fatalf("校验失败时不应写入任何数据: %+v", repo.users)
+	}
+}
+
+// 缓存测试：同一个 id 连续读两次，repo 只应该被打到一次。
+func TestGetUserUsesCache(t *testing.T) {
+	repo := newFakeRepo()
+	r := newTestRouter(t, repo)
+	u, _ := repo.Create(context.Background(), "alice")
+	path := fmt.Sprintf("/api/users/%d", u.ID)
+
+	do(r, http.MethodGet, path, "")
+	do(r, http.MethodGet, path, "")
+
+	if repo.getCalls != 1 {
+		t.Fatalf("repo.Get 被调用 %d 次, 期望 1 次（第二次应命中缓存）", repo.getCalls)
+	}
+}
+
+// 更新成功后缓存必须刷新，下一次 GET 不能拿到旧数据。
+func TestUpdateRefreshesCache(t *testing.T) {
+	repo := newFakeRepo()
+	r := newTestRouter(t, repo)
+	u, _ := repo.Create(context.Background(), "alice")
+	path := fmt.Sprintf("/api/users/%d", u.ID)
+
+	do(r, http.MethodGet, path, "") // 先把 v1 读进缓存
+
+	w := do(r, http.MethodPatch, path, `{"name":"bob","version":1}`)
+	if w.Code != http.StatusOK {
+		t.Fatalf("更新失败: %d, body=%s", w.Code, w.Body)
+	}
+
+	w = do(r, http.MethodGet, path, "")
+
+	var got User
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+		t.Fatalf("解析响应失败: %v", err)
+	}
+	if got.Name != "bob" || got.Version != 2 {
+		t.Fatalf("缓存没有刷新: %+v", got)
+	}
+	if repo.getCalls != 1 {
+		t.Fatalf("repo.Get 被调用 %d 次, 期望 1 次", repo.getCalls)
+	}
+}
+
+// 删除成功后缓存也要清掉，否则 GET 会从缓存里"复活"这个用户。
+func TestDeleteRemovesCache(t *testing.T) {
+	repo := newFakeRepo()
+	r := newTestRouter(t, repo)
+	u, _ := repo.Create(context.Background(), "alice")
+	path := fmt.Sprintf("/api/users/%d", u.ID)
+
+	do(r, http.MethodGet, path, "")
+	if w := do(r, http.MethodDelete, path, ""); w.Code != http.StatusOK {
+		t.Fatalf("删除失败: %d, body=%s", w.Code, w.Body)
+	}
+
+	w := do(r, http.MethodGet, path, "")
+	if w.Code != http.StatusNotFound {
+		t.Fatalf("状态码 = %d, 期望 %d（缓存里不应还有已删除的用户）, body=%s",
+			w.Code, http.StatusNotFound, w.Body)
 	}
 }

@@ -1,19 +1,40 @@
-[GIN-debug] [WARNING] Creating an Engine instance with the Logger and Recovery middleware already attached.
-
+{"time":"2026-12-09T14:29:29.2655418+08:00","level":"INFO","msg":"数据库已连接","dsn":"postgres://postgres@127.0.0.1:5432/learn?sslmode=disable"}
+{"time":"2026-12-09T14:29:29.3849297+08:00","level":"INFO","msg":"缓存使用 Redis","url":"redis://127.0.0.1:6379"}
 [GIN-debug] [WARNING] Running in "debug" mode. Switch to "release" mode in production.
  - using env:	export GIN_MODE=release
  - using code:	gin.SetMode(gin.ReleaseMode)
 
-[GIN-debug] GET    /health                   --> main.(*Server).health-fm (3 handlers)
-[GIN-debug] GET    /api/users                --> main.(*Server).listUsers-fm (3 handlers)
-[GIN-debug] POST   /api/users                --> main.(*Server).createUser-fm (3 handlers)
-[GIN-debug] GET    /api/users/:id            --> main.(*Server).getUser-fm (3 handlers)
-[GIN-debug] DELETE /api/users/:id            --> main.(*Server).deleteUser-fm (3 handlers)
-[GIN] 2026/12/04 - 16:28:36 | 200 |   2.99ms |       127.0.0.1 | GET      "/health"
-[GIN] 2026/12/04 - 16:28:36 | 200 |  30.44ms |       127.0.0.1 | GET      "/api/users"
-[GIN] 2026/12/04 - 16:28:37 | 201 |  13.91ms |       127.0.0.1 | POST     "/api/users"
-[GIN] 2026/12/04 - 16:28:44 | 200 |   5.33ms |       127.0.0.1 | GET      "/api/users/3"
-[GIN] 2026/12/04 - 16:28:45 | 404 |    1.1ms |       127.0.0.1 | GET      "/api/users/999"
-[GIN] 2026/12/04 - 16:28:45 | 400 |       0s |       127.0.0.1 | POST     "/api/users"
-[GIN] 2026/12/04 - 16:28:45 | 200 |   6.04ms |       127.0.0.1 | DELETE   "/api/users/3"
-[GIN] 2026/12/04 - 16:28:45 | 404 |   1.64ms |       127.0.0.1 | GET      "/api/users/3"
+{"time":"2026-12-09T14:29:29.3855418+08:00","level":"WARN","msg":"API_KEY 未设置，/api 不启用鉴权（仅适合本地开发）"}
+[GIN-debug] GET    /api/users                --> gindemo/internal/user.(*Handler).list-fm (7 handlers)
+[GIN-debug] POST   /api/users                --> gindemo/internal/user.(*Handler).create-fm (7 handlers)
+[GIN-debug] POST   /api/users/batch          --> gindemo/internal/user.(*Handler).createBatch-fm (7 handlers)
+[GIN-debug] GET    /api/users/:id            --> gindemo/internal/user.(*Handler).get-fm (7 handlers)
+[GIN-debug] PATCH  /api/users/:id            --> gindemo/internal/user.(*Handler).update-fm (7 handlers)
+[GIN-debug] DELETE /api/users/:id            --> gindemo/internal/user.(*Handler).delete-fm (7 handlers)
+[GIN-debug] GET    /api/products             --> gindemo/internal/product.(*Handler).list-fm (7 handlers)
+[GIN-debug] POST   /api/products             --> gindemo/internal/product.(*Handler).create-fm (7 handlers)
+[GIN-debug] GET    /api/products/:id         --> gindemo/internal/product.(*Handler).get-fm (7 handlers)
+[GIN-debug] PATCH  /api/products/:id         --> gindemo/internal/product.(*Handler).update-fm (7 handlers)
+[GIN-debug] DELETE /api/products/:id         --> gindemo/internal/product.(*Handler).delete-fm (7 handlers)
+[GIN-debug] POST   /api/orders               --> gindemo/internal/order.(*Handler).create-fm (7 handlers)
+[GIN-debug] GET    /api/orders               --> gindemo/internal/order.(*Handler).list-fm (7 handlers)
+[GIN-debug] GET    /api/orders/:id           --> gindemo/internal/order.(*Handler).get-fm (7 handlers)
+[GIN-debug] GET    /health                   --> main.health.func1 (6 handlers)
+{"time":"2026-12-09T14:29:29.3855418+08:00","level":"INFO","msg":"服务已启动","addr":"http://127.0.0.1:8080"}
+{"time":"2026-12-09T14:29:44.7830394+08:00","level":"INFO","msg":"http_request","method":"POST","path":"/api/users","status":201,"latency":26156900,"client_ip":"127.0.0.1","request_id":"beecec7b0d612f0b"}
+{"time":"2026-12-09T14:29:45.3689277+08:00","level":"INFO","msg":"http_request","method":"POST","path":"/api/products","status":201,"latency":4522500,"client_ip":"127.0.0.1","request_id":"760c8cec2601ef48"}
+{"time":"2026-12-09T14:29:45.7756243+08:00","level":"INFO","msg":"http_request","method":"POST","path":"/api/products","status":201,"latency":1514000,"client_ip":"127.0.0.1","request_id":"d6cd1fdff9de581a"}
+{"time":"2026-12-09T14:29:46.1534337+08:00","level":"INFO","msg":"http_request","method":"POST","path":"/api/products","status":201,"latency":18564000,"client_ip":"127.0.0.1","request_id":"bb8c1f681701cd8c"}
+{"time":"2026-12-09T14:29:46.5104654+08:00","level":"INFO","msg":"http_request","method":"POST","path":"/api/orders","status":201,"latency":12916200,"client_ip":"127.0.0.1","request_id":"6f20e8aba72d7382"}
+{"time":"2026-12-09T14:29:46.8585619+08:00","level":"INFO","msg":"http_request","method":"GET","path":"/api/orders/1","status":200,"latency":3995500,"client_ip":"127.0.0.1","request_id":"112d35ef191e5f01"}
+{"time":"2026-12-09T14:29:47.0198369+08:00","level":"INFO","msg":"http_request","method":"GET","path":"/api/orders","status":200,"latency":2720800,"client_ip":"127.0.0.1","request_id":"2c5ca4954e448291"}
+{"time":"2026-12-09T14:29:47.2212932+08:00","level":"INFO","msg":"http_request","method":"GET","path":"/api/products/3","status":200,"latency":3816500,"client_ip":"127.0.0.1","request_id":"73128be1afe49bca"}
+{"time":"2026-12-09T14:29:47.3761268+08:00","level":"INFO","msg":"http_request","method":"GET","path":"/api/products/4","status":200,"latency":1253000,"client_ip":"127.0.0.1","request_id":"6653456c509f7ad9"}
+{"time":"2026-12-09T14:29:56.4736557+08:00","level":"INFO","msg":"http_request","method":"POST","path":"/api/orders","status":409,"latency":3281300,"client_ip":"127.0.0.1","request_id":"ce85666239f12a74"}
+{"time":"2026-12-09T14:29:56.6826571+08:00","level":"INFO","msg":"http_request","method":"GET","path":"/api/products/3","status":200,"latency":531800,"client_ip":"127.0.0.1","request_id":"1ace1477f3ef45c4"}
+{"time":"2026-12-09T14:29:57.2939481+08:00","level":"INFO","msg":"http_request","method":"POST","path":"/api/orders","status":400,"latency":2077000,"client_ip":"127.0.0.1","request_id":"80a8fdf51d87197a"}
+{"time":"2026-12-09T14:29:57.4519322+08:00","level":"INFO","msg":"http_request","method":"GET","path":"/api/products/3","status":200,"latency":1312700,"client_ip":"127.0.0.1","request_id":"a690e25140c5e5bd"}
+{"time":"2026-12-09T14:29:57.5961812+08:00","level":"INFO","msg":"http_request","method":"POST","path":"/api/orders","status":400,"latency":0,"client_ip":"127.0.0.1","request_id":"8492c85e8f16eb86"}
+{"time":"2026-12-09T14:29:57.7465035+08:00","level":"INFO","msg":"http_request","method":"PATCH","path":"/api/products/4","status":200,"latency":22719700,"client_ip":"127.0.0.1","request_id":"edf01744c2454954"}
+{"time":"2026-12-09T14:29:57.8762709+08:00","level":"INFO","msg":"http_request","method":"POST","path":"/api/orders","status":409,"latency":1856000,"client_ip":"127.0.0.1","request_id":"c98a2ac89a6ae9ab"}
+{"time":"2026-12-09T14:29:58.0362149+08:00","level":"INFO","msg":"http_request","method":"GET","path":"/api/products/4","status":200,"latency":552800,"client_ip":"127.0.0.1","request_id":"7fe8170bbc56dfeb"}

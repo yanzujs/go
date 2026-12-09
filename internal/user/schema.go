@@ -8,23 +8,31 @@ const Schema = `
 CREATE TABLE IF NOT EXISTS users (
 	id         BIGSERIAL PRIMARY KEY,
 	name       TEXT NOT NULL,
+	version    BIGINT NOT NULL DEFAULT 1,
 	created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
 	updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 )`
 
-// schemaPatch 处理"表已经存在、但缺新列"的老库。
-// CREATE TABLE IF NOT EXISTS 不会补字段，所以单独执行一次 ALTER。
-const schemaPatch = `
-ALTER TABLE users
-	ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT now()`
+// schemaPatches 处理"表已经存在、但缺新列"的老库。
+// CREATE TABLE IF NOT EXISTS 不会补字段，所以单独执行 ALTER。
+// 每条都必须能重复执行；pgx 默认走扩展协议，一次 Exec 只能带一条语句，
+// 所以这里用切片，逐条执行。
+var schemaPatches = []string{
+	`ALTER TABLE users
+		ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT now()`,
+	`ALTER TABLE users
+		ADD COLUMN IF NOT EXISTS version BIGINT NOT NULL DEFAULT 1`,
+}
 
 // EnsureSchema 可重复执行，所以每次启动跑一遍没问题。
 func (r *Repo) EnsureSchema(ctx context.Context) error {
 	if _, err := r.pool.Exec(ctx, Schema); err != nil {
 		return err
 	}
-	if _, err := r.pool.Exec(ctx, schemaPatch); err != nil {
-		return err
+	for _, q := range schemaPatches {
+		if _, err := r.pool.Exec(ctx, q); err != nil {
+			return err
+		}
 	}
 	return nil
 }
