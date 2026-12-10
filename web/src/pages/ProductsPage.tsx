@@ -1,0 +1,287 @@
+import { useCallback, useEffect, useState } from 'react'
+import {
+  App,
+  Button,
+  Form,
+  Input,
+  InputNumber,
+  Modal,
+  Popconfirm,
+  Select,
+  Space,
+  Table,
+  Tag,
+} from 'antd'
+import type { TableProps } from 'antd'
+import { PlusOutlined } from '@ant-design/icons'
+import dayjs from 'dayjs'
+import { ApiError, describeError, productsApi } from '../api'
+import type { Product, ProductStatus } from '../types'
+
+interface FormValues {
+  name: string
+  price: number
+  stock: number
+  status: ProductStatus
+}
+
+const yuan = (cents: number) => `¥${(cents / 100).toFixed(2)}`
+
+export default function ProductsPage() {
+  const { message } = App.useApp()
+
+  const [rows, setRows] = useState<Product[]>([])
+  const [total, setTotal] = useState(0)
+  const [loading, setLoading] = useState(false)
+  const [page, setPage] = useState(1)
+  const [pageSize, setPageSize] = useState(10)
+  const [keyword, setKeyword] = useState('')
+  const [sort, setSort] = useState<{ by?: string; order?: 'asc' | 'desc' }>({})
+
+  const [editing, setEditing] = useState<Product | null>(null)
+  const [open, setOpen] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [form] = Form.useForm<FormValues>()
+
+  const reload = useCallback(async () => {
+    setLoading(true)
+    try {
+      const res = await productsApi.list({
+        q: keyword || undefined,
+        sort: sort.by,
+        order: sort.order,
+        limit: pageSize,
+        offset: (page - 1) * pageSize,
+      })
+      setRows(res.data)
+      setTotal(res.total)
+    } catch (e) {
+      message.error(describeError(e))
+    } finally {
+      setLoading(false)
+    }
+  }, [keyword, sort, page, pageSize, message])
+
+  useEffect(() => {
+    void reload()
+  }, [reload])
+
+  const onTableChange: TableProps<Product>['onChange'] = (pag, _filters, sorter) => {
+    const s = Array.isArray(sorter) ? sorter[0] : sorter
+    setPage(pag.current ?? 1)
+    setPageSize(pag.pageSize ?? 10)
+    setSort(s?.order ? { by: String(s.field), order: s.order === 'ascend' ? 'asc' : 'desc' } : {})
+  }
+
+  const openCreate = () => {
+    setEditing(null)
+    form.resetFields()
+    form.setFieldsValue({ stock: 0, status: 'on_sale' })
+    setOpen(true)
+  }
+
+  const openEdit = (p: Product) => {
+    setEditing(p)
+    form.setFieldsValue({
+      name: p.name,
+      price: p.price_cents / 100,
+      stock: p.stock,
+      status: p.status,
+    })
+    setOpen(true)
+  }
+
+  const handleConflict = async (e: unknown) => {
+    if (e instanceof ApiError && e.status === 409) {
+      message.warning(`数据已被他人修改（当前版本 ${e.currentVersion}），已刷新列表`)
+      await reload()
+    } else {
+      message.error(describeError(e))
+    }
+  }
+
+  const submit = async () => {
+    let values: FormValues
+    try {
+      values = await form.validateFields()
+    } catch {
+      return
+    }
+
+    setSaving(true)
+    try {
+      const priceCents = Math.round(values.price * 100)
+      if (editing) {
+        await productsApi.update(editing.id, {
+          name: values.name,
+          price_cents: priceCents,
+          stock: values.stock,
+          status: values.status,
+          version: editing.version,
+        })
+        message.success('已更新')
+      } else {
+        await productsApi.create(values.name, priceCents, values.stock)
+        message.success('已创建')
+      }
+      setOpen(false)
+      await reload()
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 409) setOpen(false)
+      await handleConflict(e)
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const toggleStatus = async (p: Product) => {
+    const next: ProductStatus = p.status === 'on_sale' ? 'off_shelf' : 'on_sale'
+    try {
+      await productsApi.update(p.id, { status: next, version: p.version })
+      message.success(next === 'on_sale' ? '已上架' : '已下架')
+      await reload()
+    } catch (e) {
+      await handleConflict(e)
+    }
+  }
+
+  const remove = async (p: Product) => {
+    try {
+      await productsApi.remove(p.id)
+      message.success('已删除')
+      await reload()
+    } catch (e) {
+      message.error(describeError(e))
+    }
+  }
+
+  const columns: TableProps<Product>['columns'] = [
+    { title: 'ID', dataIndex: 'id', width: 80, sorter: true },
+    { title: '名称', dataIndex: 'name', sorter: true },
+    {
+      title: '价格',
+      dataIndex: 'price_cents',
+      width: 110,
+      sorter: true,
+      render: (v: number) => yuan(v),
+    },
+    { title: '库存', dataIndex: 'stock', width: 90, sorter: true },
+    {
+      title: '状态',
+      dataIndex: 'status',
+      width: 100,
+      render: (v: ProductStatus) =>
+        v === 'on_sale' ? <Tag color="green">上架</Tag> : <Tag>下架</Tag>,
+    },
+    { title: '版本', dataIndex: 'version', width: 80 },
+    {
+      title: '更新时间',
+      dataIndex: 'updated_at',
+      width: 180,
+      render: (v: string) => dayjs(v).format('YYYY-MM-DD HH:mm:ss'),
+    },
+    {
+      title: '操作',
+      width: 200,
+      render: (_, p) => (
+        <Space size={0}>
+          <Button type="link" size="small" onClick={() => openEdit(p)}>
+            编辑
+          </Button>
+          <Button type="link" size="small" onClick={() => toggleStatus(p)}>
+            {p.status === 'on_sale' ? '下架' : '上架'}
+          </Button>
+          <Popconfirm title={`删除商品「${p.name}」？`} onConfirm={() => remove(p)}>
+            <Button type="link" size="small" danger>
+              删除
+            </Button>
+          </Popconfirm>
+        </Space>
+      ),
+    },
+  ]
+
+  return (
+    <>
+      <Space style={{ marginBottom: 16 }}>
+        <Input.Search
+          allowClear
+          placeholder="按名称搜索"
+          style={{ width: 240 }}
+          onSearch={(v) => {
+            setKeyword(v)
+            setPage(1)
+          }}
+        />
+        <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>
+          新建商品
+        </Button>
+      </Space>
+
+      <Table<Product>
+        rowKey="id"
+        size="middle"
+        loading={loading}
+        columns={columns}
+        dataSource={rows}
+        onChange={onTableChange}
+        pagination={{
+          current: page,
+          pageSize,
+          total,
+          showSizeChanger: true,
+          showTotal: (t) => `共 ${t} 条`,
+        }}
+      />
+
+      <Modal
+        title={editing ? `编辑商品 #${editing.id}` : '新建商品'}
+        open={open}
+        onOk={submit}
+        confirmLoading={saving}
+        onCancel={() => setOpen(false)}
+        destroyOnHidden
+      >
+        <Form form={form} layout="vertical">
+          <Form.Item
+            name="name"
+            label="名称"
+            rules={[
+              { required: true, message: '请输入名称' },
+              { max: 80, message: '最多 80 个字符' },
+            ]}
+          >
+            <Input placeholder="例如：机械键盘" />
+          </Form.Item>
+
+          <Form.Item
+            name="price"
+            label="价格（元）"
+            rules={[{ required: true, message: '请输入价格' }]}
+          >
+            <InputNumber min={0.01} step={1} precision={2} style={{ width: '100%' }} />
+          </Form.Item>
+
+          <Form.Item
+            name="stock"
+            label="库存"
+            rules={[{ required: true, message: '请输入库存' }]}
+          >
+            <InputNumber min={0} precision={0} style={{ width: '100%' }} />
+          </Form.Item>
+
+          {editing && (
+            <Form.Item name="status" label="状态">
+              <Select
+                options={[
+                  { value: 'on_sale', label: '上架' },
+                  { value: 'off_shelf', label: '下架' },
+                ]}
+              />
+            </Form.Item>
+          )}
+        </Form>
+      </Modal>
+    </>
+  )
+}

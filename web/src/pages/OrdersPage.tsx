@@ -1,0 +1,289 @@
+import { useCallback, useEffect, useState } from 'react'
+import {
+  App,
+  Button,
+  Form,
+  InputNumber,
+  Modal,
+  Select,
+  Space,
+  Spin,
+  Table,
+  Tag,
+} from 'antd'
+import type { TableProps } from 'antd'
+import { DeleteOutlined, PlusOutlined } from '@ant-design/icons'
+import dayjs from 'dayjs'
+import { describeError, ordersApi, productsApi } from '../api'
+import type { Order, OrderItem, Product } from '../types'
+
+interface OrderFormValues {
+  user_id: number
+  items: { product_id: number; quantity: number }[]
+}
+
+const yuan = (cents: number) => `¥${(cents / 100).toFixed(2)}`
+
+export default function OrdersPage() {
+  const { message } = App.useApp()
+
+  const [rows, setRows] = useState<Order[]>([])
+  const [total, setTotal] = useState(0)
+  const [loading, setLoading] = useState(false)
+  const [page, setPage] = useState(1)
+  const [pageSize, setPageSize] = useState(10)
+  const [userIdInput, setUserIdInput] = useState<number | null>(null)
+  const [userId, setUserId] = useState<number | null>(null)
+
+  // 明细不在列表接口里，展开时单独 GET /api/orders/:id
+  const [details, setDetails] = useState<Record<number, Order | 'loading'>>({})
+
+  const [open, setOpen] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [products, setProducts] = useState<Product[]>([])
+  const [form] = Form.useForm<OrderFormValues>()
+
+  const reload = useCallback(async () => {
+    setLoading(true)
+    try {
+      const res = await ordersApi.list({
+        user_id: userId ?? undefined,
+        limit: pageSize,
+        offset: (page - 1) * pageSize,
+      })
+      setRows(res.data)
+      setTotal(res.total)
+    } catch (e) {
+      message.error(describeError(e))
+    } finally {
+      setLoading(false)
+    }
+  }, [userId, page, pageSize, message])
+
+  useEffect(() => {
+    void reload()
+  }, [reload])
+
+  const loadDetail = async (id: number) => {
+    setDetails((prev) => ({ ...prev, [id]: 'loading' }))
+    try {
+      const o = await ordersApi.get(id)
+      setDetails((prev) => ({ ...prev, [id]: o }))
+    } catch (e) {
+      message.error(describeError(e))
+      setDetails((prev) => {
+        const next = { ...prev }
+        delete next[id]
+        return next
+      })
+    }
+  }
+
+  const openCreate = async () => {
+    form.resetFields()
+    setOpen(true)
+    try {
+      const res = await productsApi.list({ limit: 100, sort: 'id', order: 'asc' })
+      setProducts(res.data)
+    } catch (e) {
+      message.error(describeError(e))
+    }
+  }
+
+  const submit = async () => {
+    let values: OrderFormValues
+    try {
+      values = await form.validateFields()
+    } catch {
+      return
+    }
+
+    setSaving(true)
+    try {
+      const o = await ordersApi.create(values.user_id, values.items)
+      message.success(`下单成功，金额 ${yuan(o.total_cents)}`)
+      setOpen(false)
+      await reload()
+    } catch (e) {
+      message.error(describeError(e))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const productOptions = products.map((p) => ({
+    value: p.id,
+    label: `${p.name}  ${yuan(p.price_cents)}  库存 ${p.stock}`,
+    disabled: p.status !== 'on_sale' || p.stock <= 0,
+  }))
+
+  const itemColumns: TableProps<OrderItem>['columns'] = [
+    { title: '商品 ID', dataIndex: 'product_id', width: 90 },
+    { title: '商品名', dataIndex: 'product_name' },
+    { title: '单价', dataIndex: 'unit_price_cents', width: 110, render: (v: number) => yuan(v) },
+    { title: '数量', dataIndex: 'quantity', width: 80 },
+    {
+      title: '小计',
+      width: 120,
+      render: (_: unknown, it: OrderItem) => yuan(it.unit_price_cents * it.quantity),
+    },
+  ]
+
+  const columns: TableProps<Order>['columns'] = [
+    { title: '订单号', dataIndex: 'id', width: 100 },
+    { title: '用户 ID', dataIndex: 'user_id', width: 100 },
+    {
+      title: '金额',
+      dataIndex: 'total_cents',
+      width: 120,
+      render: (v: number) => yuan(v),
+    },
+    {
+      title: '状态',
+      dataIndex: 'status',
+      width: 100,
+      render: (v: string) => <Tag color="blue">{v}</Tag>,
+    },
+    {
+      title: '创建时间',
+      dataIndex: 'created_at',
+      render: (v: string) => dayjs(v).format('YYYY-MM-DD HH:mm:ss'),
+    },
+  ]
+
+  return (
+    <>
+      <Space style={{ marginBottom: 16 }}>
+        <InputNumber
+          min={1}
+          placeholder="用户 ID"
+          style={{ width: 140 }}
+          value={userIdInput}
+          onChange={(v) => setUserIdInput(v ?? null)}
+        />
+        <Button
+          onClick={() => {
+            setUserId(userIdInput)
+            setPage(1)
+          }}
+        >
+          查询
+        </Button>
+        <Button type="primary" icon={<PlusOutlined />} onClick={() => void openCreate()}>
+          创建订单
+        </Button>
+      </Space>
+
+      <Table<Order>
+        rowKey="id"
+        size="middle"
+        loading={loading}
+        columns={columns}
+        dataSource={rows}
+        onChange={(pag) => {
+          setPage(pag.current ?? 1)
+          setPageSize(pag.pageSize ?? 10)
+        }}
+        expandable={{
+          expandedRowRender: (o) => {
+            const d = details[o.id]
+            if (!d || d === 'loading') return <Spin size="small" />
+            return (
+              <Table<OrderItem>
+                rowKey="product_id"
+                size="small"
+                pagination={false}
+                columns={itemColumns}
+                dataSource={d.items ?? []}
+              />
+            )
+          },
+          onExpand: (expanded, o) => {
+            if (expanded) void loadDetail(o.id)
+          },
+        }}
+        pagination={{
+          current: page,
+          pageSize,
+          total,
+          showSizeChanger: true,
+          showTotal: (t) => `共 ${t} 条`,
+        }}
+      />
+
+      <Modal
+        title="创建订单"
+        open={open}
+        onOk={submit}
+        confirmLoading={saving}
+        onCancel={() => setOpen(false)}
+        width={680}
+        destroyOnHidden
+      >
+        <Form form={form} layout="vertical">
+          <Form.Item
+            name="user_id"
+            label="用户 ID"
+            rules={[{ required: true, message: '请输入用户 ID' }]}
+          >
+            <InputNumber min={1} style={{ width: '100%' }} placeholder="例如：1" />
+          </Form.Item>
+
+          <Form.List
+            name="items"
+            rules={[
+              {
+                validator: async (_rule, value: unknown[]) => {
+                  if (!value || value.length === 0) throw new Error('至少添加一件商品')
+                },
+              },
+            ]}
+          >
+            {(fields, { add, remove }, { errors }) => (
+              <>
+                {fields.map((field) => (
+                  <Space
+                    key={field.key}
+                    align="baseline"
+                    style={{ display: 'flex', marginBottom: 8 }}
+                  >
+                    <Form.Item
+                      name={[field.name, 'product_id']}
+                      rules={[{ required: true, message: '选择商品' }]}
+                      style={{ marginBottom: 0 }}
+                    >
+                      <Select
+                        showSearch
+                        optionFilterProp="label"
+                        style={{ width: 360 }}
+                        placeholder="选择商品"
+                        options={productOptions}
+                      />
+                    </Form.Item>
+                    <Form.Item
+                      name={[field.name, 'quantity']}
+                      rules={[{ required: true, message: '数量' }]}
+                      style={{ marginBottom: 0 }}
+                    >
+                      <InputNumber min={1} max={99} placeholder="数量" />
+                    </Form.Item>
+                    <Button
+                      type="text"
+                      danger
+                      icon={<DeleteOutlined />}
+                      onClick={() => remove(field.name)}
+                    />
+                  </Space>
+                ))}
+                <Button type="dashed" block icon={<PlusOutlined />} onClick={() => add()}>
+                  添加商品
+                </Button>
+                <Form.ErrorList errors={errors} />
+              </>
+            )}
+          </Form.List>
+        </Form>
+      </Modal>
+    </>
+  )
+}

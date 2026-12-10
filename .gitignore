@@ -32,6 +32,11 @@ coverage.html
 .DS_Store
 Thumbs.db
 
+# ---- 前端 ----
+web/node_modules/
+web/dist/
+web/.vite/
+
 # ---- 临时文件 ----
 tmp/
 *.tmp
