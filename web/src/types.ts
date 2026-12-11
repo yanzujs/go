@@ -11,9 +11,18 @@ export interface Page<T> {
 export interface User {
   id: number
   name: string
+  /** 登录名；没有登录名的普通用户为空串 */
+  username?: string
   version: number
   created_at: string
   updated_at: string
+}
+
+/** POST /api/auth/login 的返回体 */
+export interface LoginResult {
+  token: string
+  expires_at: string
+  user: User
 }
 
 export type ProductStatus = 'on_sale' | 'off_shelf'

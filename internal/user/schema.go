@@ -22,6 +22,13 @@ var schemaPatches = []string{
 		ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT now()`,
 	`ALTER TABLE users
 		ADD COLUMN IF NOT EXISTS version BIGINT NOT NULL DEFAULT 1`,
+	// 登录相关：username 为空的用户不能登录，所以老数据不用回填。
+	`ALTER TABLE users
+		ADD COLUMN IF NOT EXISTS username TEXT`,
+	`ALTER TABLE users
+		ADD COLUMN IF NOT EXISTS password_hash TEXT`,
+	// Postgres 的唯一索引允许多个 NULL，正好满足"大多数用户没有登录名"。
+	`CREATE UNIQUE INDEX IF NOT EXISTS users_username_key ON users (username)`,
 }
 
 // EnsureSchema 可重复执行，所以每次启动跑一遍没问题。

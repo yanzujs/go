@@ -33,6 +33,9 @@ func RespondError(c *gin.Context, err error) {
 	case errors.As(err, &ve):
 		c.JSON(http.StatusBadRequest, gin.H{"error": ve.Msg, "field": ve.Field})
 
+	case errors.Is(err, apperr.ErrUnauthorized):
+		c.JSON(http.StatusUnauthorized, gin.H{"error": err.Error()})
+
 	case errors.Is(err, context.DeadlineExceeded):
 		c.JSON(http.StatusGatewayTimeout, gin.H{"error": "请求超时"})
 

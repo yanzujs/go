@@ -1,4 +1,5 @@
-import type { Order, Page, Product, ProductStatus, User } from './types'
+import { clearSession, getToken } from './session'
+import type { LoginResult, Order, Page, Product, ProductStatus, User } from './types'
 
 export interface ListParams {
   q?: string
@@ -46,9 +47,15 @@ function buildQuery(params: Record<string, string | number | undefined>): string
   return s ? `?${s}` : ''
 }
 
+const LOGIN_PATH = '/api/auth/login'
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const headers = new Headers(init?.headers)
   if (init?.body) headers.set('Content-Type', 'application/json')
+
+  // 除了登录本身，所有请求都自动带上 token
+  const token = getToken()
+  if (token) headers.set('Authorization', `Bearer ${token}`)
 
   const res = await fetch(path, { ...init, headers })
   const text = await res.text()
@@ -60,8 +67,25 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
       body = { error: text }
     }
   }
-  if (!res.ok) throw new ApiError(res.status, body)
+
+  if (!res.ok) {
+    // 401 = token 过期或没登录。清掉本地状态回登录页；
+    // 登录接口自己的 401 是"密码错了"，交给页面提示，不跳转。
+    if (res.status === 401 && path !== LOGIN_PATH) {
+      clearSession()
+      window.location.replace('/login')
+    }
+    throw new ApiError(res.status, body)
+  }
   return body as T
+}
+
+export const authApi = {
+  login: (username: string, password: string) =>
+    request<LoginResult>(LOGIN_PATH, {
+      method: 'POST',
+      body: JSON.stringify({ username, password }),
+    }),
 }
 
 export const usersApi = {

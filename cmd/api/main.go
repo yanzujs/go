@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -16,6 +18,7 @@ import (
 
 	"gindemo/internal/middleware"
 	"gindemo/internal/order"
+	"gindemo/internal/platform/token"
 	"gindemo/internal/product"
 	"gindemo/internal/user"
 )
@@ -81,6 +84,30 @@ func main() {
 	products := product.NewHandler(product.NewService(productRepo))
 	orders := order.NewHandler(order.NewService(pool))
 
+	// 登录：密钥和有效期都能用环境变量覆盖。
+	// 没配密钥就随机生成——服务能起来，但重启后所有旧 token 都会失效。
+	jwtSecret := os.Getenv("JWT_SECRET")
+	if jwtSecret == "" {
+		var b [32]byte
+		_, _ = rand.Read(b[:])
+		jwtSecret = hex.EncodeToString(b[:])
+		logger.Warn("JWT_SECRET 未设置，已生成临时密钥（重启后 token 全部失效）")
+	}
+	tokens := token.NewManager([]byte(jwtSecret), envDuration(logger, "JWT_TTL", 2*time.Hour))
+
+	// 首次启动时用环境变量里的密码建一个 admin 账号；已存在就跳过，不覆盖改过的密码。
+	if pwd := os.Getenv("SEED_ADMIN_PASSWORD"); pwd != "" {
+		created, err := user.EnsureAdmin(ctx, repo, "admin", pwd)
+		if err != nil {
+			fatal(logger, "创建管理员账号失败", err)
+		}
+		if created {
+			logger.Info("已创建管理员账号", "username", "admin")
+		}
+	} else {
+		logger.Warn("SEED_ADMIN_PASSWORD 未设置，当前没有可登录的账号")
+	}
+
 	// 3. 中间件 + 路由
 	r := gin.New()
 
@@ -104,9 +131,14 @@ func main() {
 		logger.Warn("API_KEY 未设置，/api 不启用鉴权（仅适合本地开发）")
 	}
 	api := r.Group("/api", middleware.APIKey(apiKey))
-	users.Register(api)
-	products.Register(api)
-	orders.Register(api)
+	// 登录接口必须公开，否则没法拿到第一个 token。
+	user.NewAuthHandler(user.NewAuthService(repo, tokens)).Register(api)
+
+	// 其余业务接口全部要求登录：分组就是给同一批路由套同一串中间件。
+	protected := api.Group("", middleware.RequireAuth(tokens))
+	users.Register(protected)
+	products.Register(protected)
+	orders.Register(protected)
 
 	r.GET("/health", health(pool)) // 基础设施探针，不属于任何业务域，留在 main
 
@@ -158,6 +190,19 @@ func envInt(logger *slog.Logger, key string, def int) int {
 		return def
 	}
 	v, err := strconv.Atoi(raw)
+	if err != nil || v <= 0 {
+		logger.Warn("环境变量不合法，使用默认值", "key", key, "value", raw, "default", def)
+		return def
+	}
+	return v
+}
+
+func envDuration(logger *slog.Logger, key string, def time.Duration) time.Duration {
+	raw := os.Getenv(key)
+	if raw == "" {
+		return def
+	}
+	v, err := time.ParseDuration(raw)
 	if err != nil || v <= 0 {
 		logger.Warn("环境变量不合法，使用默认值", "key", key, "value", raw, "default", def)
 		return def

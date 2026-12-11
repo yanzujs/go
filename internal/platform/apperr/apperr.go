@@ -13,6 +13,10 @@ var ErrNotFound = errors.New("资源不存在")
 // ErrConflict 表示乐观锁冲突：别人先改了这条记录。
 var ErrConflict = errors.New("数据已被其他人修改")
 
+// ErrUnauthorized 表示身份不可信：没登录、token 失效、账号密码不对。
+// handler 统一映射成 401，前端收到后应该回到登录页。
+var ErrUnauthorized = errors.New("未授权")
+
 // ValidationError 表示调用方输入不合法，handler 统一映射成 400，并带上出错的字段名。
 type ValidationError struct {
 	Field string
@@ -43,3 +47,18 @@ func (e *ConflictError) Error() string {
 }
 
 func (e *ConflictError) Unwrap() error { return ErrConflict }
+
+// UnauthorizedError 用来带一句给用户看的提示（比如"用户名或密码错误"），
+// 同时仍能被 errors.Is 识别成 ErrUnauthorized。
+type UnauthorizedError struct {
+	Msg string
+}
+
+func (e *UnauthorizedError) Error() string { return e.Msg }
+
+func (e *UnauthorizedError) Unwrap() error { return ErrUnauthorized }
+
+// Unauthorized 是包内构造 401 错误的快捷函数。
+func Unauthorized(msg string) error {
+	return &UnauthorizedError{Msg: msg}
+}

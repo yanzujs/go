@@ -13,7 +13,8 @@ import (
 )
 
 const (
-	userColumns = `id, name, version, created_at, updated_at`
+	// username 允许为 NULL，扫描进 string 会报错，所以统一 COALESCE 成空串。
+	userColumns = `id, name, COALESCE(username, '') AS username, version, created_at, updated_at`
 	insertUser  = `INSERT INTO users (name) VALUES ($1) RETURNING ` + userColumns
 )
 
@@ -68,7 +69,7 @@ func (r *Repo) List(ctx context.Context, f ListFilter) ([]User, int, error) {
 	users := make([]User, 0, f.Limit)
 	for rows.Next() {
 		var u User
-		if err := rows.Scan(&u.ID, &u.Name, &u.Version, &u.CreatedAt, &u.UpdatedAt); err != nil {
+		if err := rows.Scan(&u.ID, &u.Name, &u.Username, &u.Version, &u.CreatedAt, &u.UpdatedAt); err != nil {
 			return nil, 0, fmt.Errorf("扫描用户行: %w", err)
 		}
 		users = append(users, u)
@@ -84,7 +85,7 @@ func (r *Repo) Get(ctx context.Context, id int64) (*User, error) {
 	var u User
 	err := r.pool.QueryRow(ctx,
 		`SELECT `+userColumns+` FROM users WHERE id = $1`, id,
-	).Scan(&u.ID, &u.Name, &u.Version, &u.CreatedAt, &u.UpdatedAt)
+	).Scan(&u.ID, &u.Name, &u.Username, &u.Version, &u.CreatedAt, &u.UpdatedAt)
 
 	// "查无此人"是业务语义，翻译成领域错误再往上抛
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -96,10 +97,44 @@ func (r *Repo) Get(ctx context.Context, id int64) (*User, error) {
 	return &u, nil
 }
 
+// GetByUsername 是登录专用查询：一次拿到用户和密码哈希。
+// 哈希单独返回而不是塞进 User，避免它被 JSON 序列化或写进缓存。
+func (r *Repo) GetByUsername(ctx context.Context, username string) (*User, string, error) {
+	var u User
+	var hash string
+	err := r.pool.QueryRow(ctx,
+		`SELECT `+userColumns+`, COALESCE(password_hash, '') FROM users WHERE username = $1`,
+		username,
+	).Scan(&u.ID, &u.Name, &u.Username, &u.Version, &u.CreatedAt, &u.UpdatedAt, &hash)
+
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, "", ErrNotFound
+	}
+	if err != nil {
+		return nil, "", fmt.Errorf("按用户名查询用户 %q: %w", username, err)
+	}
+	return &u, hash, nil
+}
+
+// UpsertCredential 建一个可登录的账号。用户名已存在就什么也不做，
+// 这样每次启动都跑一遍也不会把用户后来改的密码重置掉。
+// 返回 true 表示这次真的创建了新账号。
+func (r *Repo) UpsertCredential(ctx context.Context, username, hash string) (bool, error) {
+	tag, err := r.pool.Exec(ctx,
+		`INSERT INTO users (name, username, password_hash) VALUES ($1, $2, $3)
+		 ON CONFLICT (username) DO NOTHING`,
+		username, username, hash,
+	)
+	if err != nil {
+		return false, fmt.Errorf("创建登录账号 %q: %w", username, err)
+	}
+	return tag.RowsAffected() > 0, nil
+}
+
 func (r *Repo) Create(ctx context.Context, name string) (*User, error) {
 	var u User
 	err := r.pool.QueryRow(ctx, insertUser, name).
-		Scan(&u.ID, &u.Name, &u.Version, &u.CreatedAt, &u.UpdatedAt)
+		Scan(&u.ID, &u.Name, &u.Username, &u.Version, &u.CreatedAt, &u.UpdatedAt)
 	if err != nil {
 		return nil, fmt.Errorf("创建用户: %w", err)
 	}
@@ -116,7 +151,7 @@ func (r *Repo) Update(ctx context.Context, id int64, name string, version int64)
 		 WHERE id = $2 AND version = $3
 		 RETURNING `+userColumns,
 		name, id, version,
-	).Scan(&u.ID, &u.Name, &u.Version, &u.CreatedAt, &u.UpdatedAt)
+	).Scan(&u.ID, &u.Name, &u.Username, &u.Version, &u.CreatedAt, &u.UpdatedAt)
 
 	if err == nil {
 		return &u, nil
@@ -162,7 +197,7 @@ func (r *Repo) CreateBatch(ctx context.Context, names []string) ([]User, error) 
 	for _, name := range names {
 		var u User
 		err := tx.QueryRow(ctx, insertUser, name).
-			Scan(&u.ID, &u.Name, &u.Version, &u.CreatedAt, &u.UpdatedAt)
+			Scan(&u.ID, &u.Name, &u.Username, &u.Version, &u.CreatedAt, &u.UpdatedAt)
 		if err != nil {
 			return nil, fmt.Errorf("批量插入 %q: %w", name, err)
 		}

@@ -1,10 +1,12 @@
-import { Layout, Menu, Typography } from 'antd'
+import { Button, Layout, Menu, Space, Typography } from 'antd'
 import {
+  LogoutOutlined,
   ProfileOutlined,
   ShoppingOutlined,
   UserOutlined,
 } from '@ant-design/icons'
-import { Link, Outlet, useLocation } from 'react-router-dom'
+import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom'
+import { useAuth } from './auth'
 
 const { Sider, Header, Content } = Layout
 
@@ -23,6 +25,13 @@ const titles: Record<string, string> = {
 export default function AppLayout() {
   const { pathname } = useLocation()
   const selected = `/${pathname.split('/')[1] ?? ''}`
+  const { user, signOut } = useAuth()
+  const navigate = useNavigate()
+
+  const logout = () => {
+    signOut()
+    navigate('/login', { replace: true })
+  }
 
   return (
     <Layout style={{ minHeight: '100vh' }}>
@@ -42,8 +51,25 @@ export default function AppLayout() {
       </Sider>
 
       <Layout>
-        <Header style={{ background: '#fff', paddingInline: 24 }}>
+        <Header
+          style={{
+            background: '#fff',
+            paddingInline: 24,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+          }}
+        >
           <Typography.Text strong>{titles[selected] ?? ''}</Typography.Text>
+          <Space>
+            <Typography.Text type="secondary">
+              {user?.name}
+              {user?.username ? `（${user.username}）` : ''}
+            </Typography.Text>
+            <Button size="small" icon={<LogoutOutlined />} onClick={logout}>
+              退出登录
+            </Button>
+          </Space>
         </Header>
         <Content style={{ margin: 16 }}>
           <div style={{ background: '#fff', padding: 16, borderRadius: 8, minHeight: '100%' }}>
