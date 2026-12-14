@@ -45,11 +45,14 @@ export interface OrderItem {
   quantity: number
 }
 
+/** 订单状态机：created → paid / cancelled */
+export type OrderStatus = 'created' | 'paid' | 'cancelled'
+
 export interface Order {
   id: number
   user_id: number
   total_cents: number
-  status: string
+  status: OrderStatus
   items?: OrderItem[]
   created_at: string
   updated_at: string

@@ -2,6 +2,7 @@ package order
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -13,23 +14,27 @@ import (
 )
 
 const (
-	defaultLimit     = 20
-	maxLimit         = 100
-	maxItemsPerOrder = 20
-	maxQuantity      = 99
+	defaultLimit         = 20
+	maxLimit             = 100
+	maxItemsPerOrder     = 20
+	maxQuantity          = 99
+	maxIdempotencyKeyLen = 128
 )
 
 // Repoer 是 Service 需要的订单存储能力。
 type Repoer interface {
 	Get(ctx context.Context, id int64) (*Order, error)
 	List(ctx context.Context, f ListFilter) ([]Order, int, error)
-	Create(ctx context.Context, userID int64, items []Item) (*Order, error)
+	Create(ctx context.Context, userID int64, items []Item, idempotencyKey string) (*Order, error)
+	UpdateStatus(ctx context.Context, id int64, from, to string) (*Order, error)
+	GetByIdempotencyKey(ctx context.Context, userID int64, key string) (*Order, error)
 }
 
-// ProductStore 是"下单"对商品域的全部需求，只暴露扣库存。
+// ProductStore 是订单域对商品域的全部需求：下单扣库存、取消补库存。
 // 定义在 order 包（使用方），product 包不需要知道订单的存在。
 type ProductStore interface {
 	DecreaseStock(ctx context.Context, id int64, qty int) (*product.Product, error)
+	IncreaseStock(ctx context.Context, id int64, qty int) error
 }
 
 // TxManager 把"开事务 + 构造事务内的 repo"封装起来。
@@ -112,7 +117,10 @@ func (s *Service) Get(ctx context.Context, id int64) (*Order, error) {
 
 // Create 是跨模块事务的核心：
 // 同一事务里依次扣商品库存、写订单头、写订单明细，任何一步失败全部回滚。
-func (s *Service) Create(ctx context.Context, in CreateInput) (*Order, error) {
+//
+// 带幂等键时先走一次快路径查询；并发打进来的同一键会撞唯一索引，
+// 事务回滚后重读先落库的那张单返回，调用方看起来就是"只下了一次"。
+func (s *Service) Create(ctx context.Context, in CreateInput) (*CreateResult, error) {
 	if in.UserID < 1 {
 		return nil, invalid("user_id", "user_id 必须大于 0")
 	}
@@ -121,6 +129,11 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (*Order, error) {
 	}
 	if len(in.Items) > maxItemsPerOrder {
 		return nil, invalid("items", "一次最多下单 20 种商品")
+	}
+
+	key := strings.TrimSpace(in.IdempotencyKey)
+	if len(key) > maxIdempotencyKeyLen {
+		return nil, invalid("idempotency_key", "Idempotency-Key 最长 128 个字符")
 	}
 
 	items := make([]ItemInput, len(in.Items))
@@ -138,6 +151,17 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (*Order, error) {
 			return nil, invalid(fmt.Sprintf("items[%d].product_id", i), "product_id 不能重复")
 		}
 		seen[it.ProductID] = true
+	}
+
+	// 快路径：这个键已经下过单，直接返回上一次的结果，完全不进事务。
+	if key != "" {
+		o, err := s.reads.GetByIdempotencyKey(ctx, in.UserID, key)
+		if err == nil {
+			return &CreateResult{Order: o, Replayed: true}, nil
+		}
+		if !errors.Is(err, ErrNotFound) {
+			return nil, err
+		}
 	}
 
 	// 按 product_id 排序再扣库存：所有订单用同一个加锁顺序，避免互相等待成死锁。
@@ -159,10 +183,60 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (*Order, error) {
 			})
 		}
 
-		o, err := orders.Create(ctx, in.UserID, snapshots)
+		o, err := orders.Create(ctx, in.UserID, snapshots, key)
 		if err != nil {
 			return err
 		}
+		out = o
+		return nil
+	})
+
+	// 并发同键：另一个请求先落库了，我们的事务已回滚（库存也退回去了）。
+	// 这时把它的订单读出来还给自己，语义上等价于"这一次请求就是那一次"。
+	if errors.Is(err, errDuplicateKey) {
+		o, getErr := s.reads.GetByIdempotencyKey(ctx, in.UserID, key)
+		if getErr != nil {
+			return nil, getErr
+		}
+		return &CreateResult{Order: o, Replayed: true}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &CreateResult{Order: out}, nil
+}
+
+// Pay 把待支付订单标记为已支付。单条条件 UPDATE 自带原子性，不用包事务。
+func (s *Service) Pay(ctx context.Context, id int64) (*Order, error) {
+	return s.reads.UpdateStatus(ctx, id, StatusCreated, StatusPaid)
+}
+
+// Cancel 取消订单，并在**同一个事务**里把每件商品的库存加回去。
+// 状态翻转用条件 UPDATE 抢行锁：两个人同时取消，只有一个能翻转成功，
+// 另一个拿到 StatusConflictError，库存不会被加两次。
+func (s *Service) Cancel(ctx context.Context, id int64) (*Order, error) {
+	var out *Order
+
+	err := s.tx.InTx(ctx, func(products ProductStore, orders Repoer) error {
+		if _, err := orders.UpdateStatus(ctx, id, StatusCreated, StatusCancelled); err != nil {
+			return err
+		}
+
+		// 明细在同一事务里读，读到的就是这张单的最终内容。
+		o, err := orders.Get(ctx, id)
+		if err != nil {
+			return err
+		}
+
+		// 和下单保持同样的加锁顺序（product_id 升序），避免死锁。
+		items := o.Items
+		sort.Slice(items, func(i, j int) bool { return items[i].ProductID < items[j].ProductID })
+		for _, it := range items {
+			if err := products.IncreaseStock(ctx, it.ProductID, it.Quantity); err != nil {
+				return err
+			}
+		}
+
 		out = o
 		return nil
 	})

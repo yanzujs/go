@@ -122,9 +122,13 @@ export const ordersApi = {
   list: (p: ListParams & { user_id?: number }) =>
     request<Page<Order>>(`/api/orders${buildQuery({ ...p })}`),
   get: (id: number) => request<Order>(`/api/orders/${id}`),
-  create: (userId: number, items: { product_id: number; quantity: number }[]) =>
+  // Idempotency-Key 让"重试/双击"不会变成两张单：同一个 key 只会真正创建一次。
+  create: (userId: number, items: { product_id: number; quantity: number }[], idempotencyKey?: string) =>
     request<Order>('/api/orders', {
       method: 'POST',
+      headers: idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : undefined,
       body: JSON.stringify({ user_id: userId, items }),
     }),
+  pay: (id: number) => request<Order>(`/api/orders/${id}/pay`, { method: 'POST' }),
+  cancel: (id: number) => request<Order>(`/api/orders/${id}/cancel`, { method: 'POST' }),
 }

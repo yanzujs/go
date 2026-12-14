@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   App,
   Button,
   Form,
   InputNumber,
   Modal,
+  Popconfirm,
   Select,
   Space,
   Spin,
@@ -15,7 +16,7 @@ import type { TableProps } from 'antd'
 import { DeleteOutlined, PlusOutlined } from '@ant-design/icons'
 import dayjs from 'dayjs'
 import { describeError, ordersApi, productsApi } from '../api'
-import type { Order, OrderItem, Product } from '../types'
+import type { Order, OrderItem, OrderStatus, Product } from '../types'
 
 interface OrderFormValues {
   user_id: number
@@ -23,6 +24,12 @@ interface OrderFormValues {
 }
 
 const yuan = (cents: number) => `¥${(cents / 100).toFixed(2)}`
+
+const statusMeta: Record<OrderStatus, { color: string; text: string }> = {
+  created: { color: 'blue', text: '待支付' },
+  paid: { color: 'green', text: '已支付' },
+  cancelled: { color: 'default', text: '已取消' },
+}
 
 export default function OrdersPage() {
   const { message } = App.useApp()
@@ -42,6 +49,10 @@ export default function OrdersPage() {
   const [saving, setSaving] = useState(false)
   const [products, setProducts] = useState<Product[]>([])
   const [form] = Form.useForm<OrderFormValues>()
+
+  // 幂等键：打开弹窗时生成一次，提交失败重试沿用同一个，
+  // 成功后换新的。这样双击/网络重试在服务端只会落一张单。
+  const idemKey = useRef('')
 
   const reload = useCallback(async () => {
     setLoading(true)
@@ -81,6 +92,7 @@ export default function OrdersPage() {
 
   const openCreate = async () => {
     form.resetFields()
+    idemKey.current = crypto.randomUUID()
     setOpen(true)
     try {
       const res = await productsApi.list({ limit: 100, sort: 'id', order: 'asc' })
@@ -100,14 +112,32 @@ export default function OrdersPage() {
 
     setSaving(true)
     try {
-      const o = await ordersApi.create(values.user_id, values.items)
+      const o = await ordersApi.create(values.user_id, values.items, idemKey.current)
       message.success(`下单成功，金额 ${yuan(o.total_cents)}`)
+      idemKey.current = crypto.randomUUID() // 下一单用新 key
       setOpen(false)
       await reload()
     } catch (e) {
+      // 失败不换 key：用户点重试时服务端认得出这是同一次请求
       message.error(describeError(e))
     } finally {
       setSaving(false)
+    }
+  }
+
+  // 支付/取消成功后，列表和该行缓存的明细都要刷新
+  const changeStatus = async (id: number, action: (id: number) => Promise<Order>, done: string) => {
+    try {
+      await action(id)
+      message.success(done)
+      setDetails((prev) => {
+        const next = { ...prev }
+        delete next[id]
+        return next
+      })
+      await reload()
+    } catch (e) {
+      message.error(describeError(e))
     }
   }
 
@@ -141,13 +171,43 @@ export default function OrdersPage() {
     {
       title: '状态',
       dataIndex: 'status',
-      width: 100,
-      render: (v: string) => <Tag color="blue">{v}</Tag>,
+      width: 110,
+      render: (v: OrderStatus) => {
+        const m = statusMeta[v] ?? { color: 'default', text: v }
+        return <Tag color={m.color}>{m.text}</Tag>
+      },
     },
     {
       title: '创建时间',
       dataIndex: 'created_at',
       render: (v: string) => dayjs(v).format('YYYY-MM-DD HH:mm:ss'),
+    },
+    {
+      title: '操作',
+      width: 160,
+      render: (_, o) =>
+        o.status === 'created' ? (
+          <Space size={0}>
+            <Button
+              type="link"
+              size="small"
+              onClick={() => changeStatus(o.id, ordersApi.pay, '已支付')}
+            >
+              支付
+            </Button>
+            <Popconfirm
+              title={`取消订单 #${o.id}？`}
+              description="取消后商品库存会退回"
+              onConfirm={() => changeStatus(o.id, ordersApi.cancel, '已取消')}
+            >
+              <Button type="link" size="small" danger>
+                取消
+              </Button>
+            </Popconfirm>
+          </Space>
+        ) : (
+          <Tag bordered={false}>不可操作</Tag>
+        ),
     },
   ]
 

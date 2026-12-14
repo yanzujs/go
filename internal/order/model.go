@@ -6,7 +6,13 @@ import (
 	"gindemo/internal/platform/page"
 )
 
-const StatusCreated = "created"
+// 订单状态机：created → paid（支付）/ cancelled（取消）。
+// 只有 created 能往下走，paid 不能再取消（要退款逻辑就再开一条边）。
+const (
+	StatusCreated   = "created"
+	StatusPaid      = "paid"
+	StatusCancelled = "cancelled"
+)
 
 // Order 是一张订单，Items 是下单瞬间的商品快照。
 // 价格/名称存快照而不是每次 join products：商品后来改价、改名，历史订单不能跟着变。
@@ -37,6 +43,15 @@ type ItemInput struct {
 type CreateInput struct {
 	UserID int64       `json:"user_id"`
 	Items  []ItemInput `json:"items"`
+	// IdempotencyKey 来自请求头而不是 body：json:"-" 防止客户端用 body 覆盖它。
+	IdempotencyKey string `json:"-"`
+}
+
+// CreateResult 区分"这次真的创建了"和"命中了幂等键、把上一次的结果还给你"。
+// handler 用它决定回 201 还是 200。
+type CreateResult struct {
+	Order    *Order `json:"order"`
+	Replayed bool   `json:"replayed"`
 }
 
 // ListFilter 在公共分页参数上多一个"按用户过滤"。

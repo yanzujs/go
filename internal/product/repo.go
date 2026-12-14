@@ -201,3 +201,26 @@ func (r *Repo) DecreaseStock(ctx context.Context, id int64, qty int) (*Product, 
 		return nil, fmt.Errorf("扣减商品 %d 库存失败", id)
 	}
 }
+
+// IncreaseStock 把库存加回去，取消订单时用。
+// 故意不检查 status：商品下架了也得还库存，否则这部分数量就凭空消失了。
+// 和 DecreaseStock 一样只做一条原子 UPDATE，事务由调用方掌握。
+func (r *Repo) IncreaseStock(ctx context.Context, id int64, qty int) error {
+	if qty <= 0 {
+		return invalid("quantity", "quantity 必须大于 0")
+	}
+
+	tag, err := r.q.Exec(ctx,
+		`UPDATE products
+		 SET stock = stock + $1, version = version + 1, updated_at = now()
+		 WHERE id = $2`,
+		qty, id,
+	)
+	if err != nil {
+		return fmt.Errorf("回补商品 %d 库存: %w", id, err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
