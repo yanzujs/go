@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"gindemo/internal/platform/sqlutil"
@@ -114,6 +115,25 @@ func (r *Repo) GetByUsername(ctx context.Context, username string) (*User, strin
 		return nil, "", fmt.Errorf("按用户名查询用户 %q: %w", username, err)
 	}
 	return &u, hash, nil
+}
+
+// CreateUser 建一个可登录的账号。密码只收哈希，明文永远不进这一层。
+// 用户名撞唯一索引时翻译成字段校验错误：预查有竞态（两个请求可能同时通过检查），
+// 唯一索引才是最终裁判，所以这里不预查、直接插。
+func (r *Repo) CreateUser(ctx context.Context, username, passwordHash string) (*User, error) {
+	var u User
+	err := r.pool.QueryRow(ctx,
+		`INSERT INTO users (name, username, password_hash) VALUES ($1, $1, $2) RETURNING `+userColumns,
+		username, passwordHash,
+	).Scan(&u.ID, &u.Name, &u.Username, &u.Version, &u.CreatedAt, &u.UpdatedAt)
+	if err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+			return nil, invalid("username", "用户名已被使用")
+		}
+		return nil, fmt.Errorf("创建账号 %q: %w", username, err)
+	}
+	return &u, nil
 }
 
 // UpsertCredential 建一个可登录的账号。用户名已存在就什么也不做，

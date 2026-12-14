@@ -14,11 +14,18 @@ import (
 	"gindemo/internal/platform/token"
 )
 
-// fakeCredRepo 只实现登录需要的那一个方法。
+// fakeCredRepo 实现注册/登录需要的那两个方法。
 type fakeCredRepo struct {
-	user *User
-	hash string
-	err  error
+	user      *User
+	hash      string
+	err       error
+	createErr error
+	created   []createdUser // 记录注册时真正落库的用户名和哈希
+}
+
+type createdUser struct {
+	username string
+	hash     string
 }
 
 func (f *fakeCredRepo) GetByUsername(_ context.Context, username string) (*User, string, error) {
@@ -29,6 +36,17 @@ func (f *fakeCredRepo) GetByUsername(_ context.Context, username string) (*User,
 		return nil, "", ErrNotFound
 	}
 	return f.user, f.hash, nil
+}
+
+func (f *fakeCredRepo) CreateUser(_ context.Context, username, hash string) (*User, error) {
+	if f.createErr != nil {
+		return nil, f.createErr
+	}
+	if f.user != nil && f.user.Username == username {
+		return nil, invalid("username", "用户名已被使用")
+	}
+	f.created = append(f.created, createdUser{username: username, hash: hash})
+	return &User{ID: 2, Name: username, Username: username, Version: 1}, nil
 }
 
 func newAuthTestRouter(t *testing.T, repo credentialRepo) (*gin.Engine, *token.Manager) {
@@ -122,5 +140,85 @@ func TestLoginBlankUsername(t *testing.T) {
 	w := do(r, http.MethodPost, "/api/auth/login", `{"username":"   ","password":"admin123"}`)
 	if w.Code != http.StatusBadRequest {
 		t.Fatalf("状态码 = %d, 期望 %d, body=%s", w.Code, http.StatusBadRequest, w.Body)
+	}
+}
+
+func TestRegisterSuccess(t *testing.T) {
+	repo := &fakeCredRepo{}
+	r, _ := newAuthTestRouter(t, repo)
+
+	w := do(r, http.MethodPost, "/api/auth/register", `{"username":"alice","password":"s3cret-pass"}`)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("状态码 = %d, 期望 %d, body=%s", w.Code, http.StatusCreated, w.Body)
+	}
+
+	var res RegisterResult
+	if err := json.Unmarshal(w.Body.Bytes(), &res); err != nil {
+		t.Fatalf("解析响应失败: %v, body=%s", err, w.Body)
+	}
+	if res.User == nil || res.User.Username != "alice" {
+		t.Fatalf("user = %+v, 期望 username=alice", res.User)
+	}
+	if strings.Contains(w.Body.String(), "password") {
+		t.Fatalf("响应体泄露了密码相关字段: %s", w.Body)
+	}
+
+	// 落库的必须是 bcrypt 哈希，而且能用原密码验证通过
+	if len(repo.created) != 1 {
+		t.Fatalf("CreateUser 调用次数 = %d, 期望 1", len(repo.created))
+	}
+	got := repo.created[0]
+	if got.username != "alice" {
+		t.Fatalf("落库用户名 = %q", got.username)
+	}
+	if got.hash == "s3cret-pass" {
+		t.Fatal("落库的是明文密码")
+	}
+	if err := bcrypt.CompareHashAndPassword([]byte(got.hash), []byte("s3cret-pass")); err != nil {
+		t.Fatalf("落库的哈希无法用原密码验证: %v", err)
+	}
+}
+
+func TestRegisterDuplicateUsername(t *testing.T) {
+	repo := newLoginFixture(t, "admin123")
+	r, _ := newAuthTestRouter(t, repo)
+
+	w := do(r, http.MethodPost, "/api/auth/register", `{"username":"admin","password":"whatever-1"}`)
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("状态码 = %d, 期望 %d, body=%s", w.Code, http.StatusBadRequest, w.Body)
+	}
+	if !strings.Contains(w.Body.String(), "用户名已被使用") {
+		t.Fatalf("错误提示不对: %s", w.Body)
+	}
+	if len(repo.created) != 0 {
+		t.Fatal("重名时不应该落库")
+	}
+}
+
+func TestRegisterValidation(t *testing.T) {
+	cases := []struct {
+		name string
+		body string
+	}{
+		{"缺字段", `{"username":"alice"}`},
+		{"用户名为空", `{"username":"   ","password":"s3cret-pass"}`},
+		{"用户名太短", `{"username":"ab","password":"s3cret-pass"}`},
+		{"密码太短", `{"username":"alice","password":"1234567"}`},
+		{"密码超过 72 字节", `{"username":"alice","password":"` + strings.Repeat("a", 73) + `"}`},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := &fakeCredRepo{}
+			r, _ := newAuthTestRouter(t, repo)
+
+			w := do(r, http.MethodPost, "/api/auth/register", tc.body)
+			if w.Code != http.StatusBadRequest {
+				t.Fatalf("状态码 = %d, 期望 %d, body=%s", w.Code, http.StatusBadRequest, w.Body)
+			}
+			if len(repo.created) != 0 {
+				t.Fatal("校验失败时不应该落库")
+			}
+		})
 	}
 }

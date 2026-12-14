@@ -58,7 +58,7 @@ func (m *Manager) Issue(userID int64, name string) (string, time.Time, error) {
 
 // Parse 校验签名和有效期，成功则返回里面的身份信息。
 func (m *Manager) Parse(raw string) (*Claims, error) {
-	var claims Claims 
+	var claims Claims
 	_, err := jwt.ParseWithClaims(raw, &claims,
 		func(*jwt.Token) (any, error) { return m.secret, nil },
 		// 只认 HS256：签名算法是 token 自己声明的，

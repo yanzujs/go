@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"golang.org/x/crypto/bcrypt"
 
@@ -13,10 +14,11 @@ import (
 	"gindemo/internal/platform/token"
 )
 
-// credentialRepo 是登录需要的存储能力，比 Repoer 窄得多。
-// 接口定义在使用方，AuthService 的测试只实现这一个方法就够了。
+// credentialRepo 是登录/注册需要的存储能力，比 Repoer 窄得多。
+// 接口定义在使用方，AuthService 的测试只实现这两个方法就够了。
 type credentialRepo interface {
 	GetByUsername(ctx context.Context, username string) (*User, string, error)
+	CreateUser(ctx context.Context, username, passwordHash string) (*User, error)
 }
 
 // dummyHash 用在"用户不存在"的分支里：照样跑一次 bcrypt 比对，
@@ -26,7 +28,7 @@ var dummyHash = func() []byte {
 	return h
 }()
 
-// AuthService 只做一件事：用户名密码 → token。
+// AuthService 负责身份相关业务：注册建号、登录换 token。
 type AuthService struct {
 	repo credentialRepo
 	tm   *token.Manager
@@ -42,6 +44,44 @@ type LoginResult struct {
 	Token     string    `json:"token"`
 	ExpiresAt time.Time `json:"expires_at"`
 	User      *User     `json:"user"`
+}
+
+type RegisterResult struct {
+	User *User `json:"user"`
+}
+
+// 注册的长度约束。密码上限是 bcrypt 的硬限制：超过 72 字节会直接报错。
+const (
+	minUsernameLen = 3
+	maxUsernameLen = 32
+	minPasswordLen = 8
+	maxPasswordLen = 72
+)
+
+// Register 建账号。这里只做业务规则和哈希；用户名是否重复交给唯一索引判定，
+// 冲突由 repo 翻译成 username 字段错误返回，避免"先查再插"的竞态。
+func (s *AuthService) Register(ctx context.Context, username, password string) (*RegisterResult, error) {
+	username = strings.TrimSpace(username)
+	if n := utf8.RuneCountInString(username); n < minUsernameLen || n > maxUsernameLen {
+		return nil, apperr.Invalid("username", "username 长度必须在 3 到 32 之间")
+	}
+	if len(password) < minPasswordLen {
+		return nil, apperr.Invalid("password", "password 至少 8 位")
+	}
+	if len(password) > maxPasswordLen {
+		return nil, apperr.Invalid("password", "password 最长 72 字节")
+	}
+
+	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
+	if err != nil {
+		return nil, fmt.Errorf("计算密码哈希: %w", err)
+	}
+
+	u, err := s.repo.CreateUser(ctx, username, string(hash))
+	if err != nil {
+		return nil, err
+	}
+	return &RegisterResult{User: u}, nil
 }
 
 func (s *AuthService) Login(ctx context.Context, username, password string) (*LoginResult, error) {
