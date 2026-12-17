@@ -86,6 +86,8 @@ export const authApi = {
       method: 'POST',
       body: JSON.stringify({ username, password }),
     }),
+  // 用 token 换"当前是谁"：刷新页面时用它覆盖 localStorage 里的旧资料
+  me: () => request<User>('/api/users/me'),
 }
 
 export const usersApi = {

@@ -24,8 +24,7 @@ func RespondError(c *gin.Context, err error) {
 	case errors.Is(err, apperr.ErrConflict):
 		// ConflictError 通过 Unwrap 让 errors.Is 成立，这里再用 As 取当前版本。
 		body := gin.H{"error": err.Error()}
-		var ce *apperr.ConflictError
-		if errors.As(err, &ce) {
+		if ce, ok := errors.AsType[*apperr.ConflictError](err); ok {
 			body["current_version"] = ce.CurrentVersion
 		}
 		c.JSON(http.StatusConflict, body)

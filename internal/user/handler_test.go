@@ -12,6 +12,9 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+
+	"gindemo/internal/middleware"
+	"gindemo/internal/platform/token"
 )
 
 // fakeRepo 证明 Repoer 接口的价值：不连数据库就能测 handler + service。
@@ -436,5 +439,66 @@ func TestDeleteRemovesCache(t *testing.T) {
 	if w.Code != http.StatusNotFound {
 		t.Fatalf("状态码 = %d, 期望 %d（缓存里不应还有已删除的用户）, body=%s",
 			w.Code, http.StatusNotFound, w.Body)
+	}
+}
+
+// newAuthedRouter 模拟 RequireAuth：直接往 gin.Context 里塞 claims，
+// 这样测 /users/me 不用真造一个 JWT。
+func newAuthedRouter(t *testing.T, repo Repoer, userID int64) *gin.Engine {
+	t.Helper()
+	gin.SetMode(gin.TestMode)
+	svc := NewService(repo, newMemCache(time.Minute))
+	t.Cleanup(svc.Close)
+
+	r := gin.New()
+	g := r.Group("/api")
+	g.Use(func(c *gin.Context) {
+		c.Set(middleware.CurrentUserKey, &token.Claims{UserID: userID})
+		c.Next()
+	})
+	NewHandler(svc).Register(g)
+	return r
+}
+
+func TestGetCurrentUser(t *testing.T) {
+	repo := newFakeRepo()
+	ctx := context.Background()
+	me, _ := repo.Create(ctx, "管理员")
+	if _, err := repo.Create(ctx, "别人"); err != nil {
+		t.Fatalf("准备数据失败: %v", err)
+	}
+
+	r := newAuthedRouter(t, repo, me.ID)
+	w := do(r, http.MethodGet, "/api/users/me", "")
+	if w.Code != http.StatusOK {
+		t.Fatalf("状态码 = %d, 期望 %d, body=%s", w.Code, http.StatusOK, w.Body)
+	}
+
+	var u User
+	if err := json.Unmarshal(w.Body.Bytes(), &u); err != nil {
+		t.Fatalf("解析响应失败: %v, body=%s", err, w.Body)
+	}
+	if u.ID != me.ID || u.Name != "管理员" {
+		t.Fatalf("返回的是 user=%+v, 期望 claims 指向的 %+v", u, me)
+	}
+}
+
+// 没经过 RequireAuth（比如换分组挂载、单测直接调）时不能把 nil 解引用成 500。
+func TestGetCurrentUserWithoutClaims(t *testing.T) {
+	r := newTestRouter(t, newFakeRepo())
+
+	w := do(r, http.MethodGet, "/api/users/me", "")
+	if w.Code != http.StatusUnauthorized {
+		t.Fatalf("状态码 = %d, 期望 %d, body=%s", w.Code, http.StatusUnauthorized, w.Body)
+	}
+}
+
+// token 还有效，但用户已经被删了：应该 404，而不是返回空对象。
+func TestGetCurrentUserNotFound(t *testing.T) {
+	r := newAuthedRouter(t, newFakeRepo(), 999)
+
+	w := do(r, http.MethodGet, "/api/users/me", "")
+	if w.Code != http.StatusNotFound {
+		t.Fatalf("状态码 = %d, 期望 %d, body=%s", w.Code, http.StatusNotFound, w.Body)
 	}
 }

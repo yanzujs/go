@@ -1,6 +1,7 @@
-import { createContext, useCallback, useContext, useState } from 'react'
+import { createContext, useCallback, useContext, useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
 import { Navigate, useLocation } from 'react-router-dom'
+import { authApi } from './api'
 import { clearSession, getSession, saveSession } from './session'
 import type { Session } from './session'
 import type { User } from './types'
@@ -26,6 +27,28 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const signOut = useCallback(() => {
     clearSession()
     setSessionState(null)
+  }, [])
+
+  // 启动时拿 token 换一次最新身份：库里改了名字，刷新页面就能看到。
+  // token 过期由 api.ts 的 401 拦截器统一跳登录页，这里不用管。
+  useEffect(() => {
+    const current = getSession()
+    if (!current) return
+
+    let alive = true
+    authApi
+      .me()
+      .then((user) => {
+        if (!alive) return
+        saveSession(current.token, user)
+        setSessionState({ token: current.token, user })
+      })
+      .catch(() => {
+        // 401 已在 api.ts 里跳走；其他错误保留 localStorage 的旧资料，不打扰用户
+      })
+    return () => {
+      alive = false
+    }
   }, [])
 
   return (

@@ -5,6 +5,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"gindemo/internal/middleware"
+	"gindemo/internal/platform/apperr"
 	"gindemo/internal/platform/httpx"
 )
 
@@ -21,6 +23,7 @@ func NewHandler(svc *Service) *Handler {
 // 这样 main 可以在 group 上统一加鉴权等中间件。
 func (h *Handler) Register(g *gin.RouterGroup) {
 	g.GET("/users", h.list)
+	g.GET("/users/me", h.getCurrentUserInfo)
 	g.POST("/users", h.create)
 	g.POST("/users/batch", h.createBatch)
 	g.GET("/users/:id", h.get)
@@ -53,6 +56,24 @@ func (h *Handler) list(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, page)
+}
+
+// getCurrentUserInfo 返回当前 token 对应的用户，前端刷新页面后用它恢复身份。
+// id 不来自路径，来自 RequireAuth 校验过、放进 gin.Context 的 claims。
+func (h *Handler) getCurrentUserInfo(c *gin.Context) {
+	claims, ok := middleware.CurrentUser(c)
+	if !ok {
+		// 正常挂在 RequireAuth 后面走不到这里；单独测 handler 或换分组挂载时兜底。
+		httpx.RespondError(c, apperr.Unauthorized("未登录或登录已过期"))
+		return
+	}
+
+	u, err := h.svc.Get(c.Request.Context(), claims.UserID)
+	if err != nil {
+		httpx.RespondError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, u)
 }
 
 // createRequest 是 HTTP 入参，binding tag 留在这一层，
