@@ -135,7 +135,7 @@ func main() {
 	user.NewAuthHandler(user.NewAuthService(repo, tokens)).Register(api)
 
 	// 其余业务接口全部要求登录：分组就是给同一批路由套同一串中间件。
-	protected := api.Group("", middleware.RequireAuth(tokens))
+	protected := api.Group("", middleware.RequireAuth(tokens, repo))
 	users.Register(protected)
 	products.Register(protected)
 	orders.Register(protected)

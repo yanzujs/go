@@ -151,6 +151,42 @@ func (r *Repo) UpsertCredential(ctx context.Context, username, hash string) (boo
 	return tag.RowsAffected() > 0, nil
 }
 
+// SetActiveSession 把用户当前的登录会话换成 sessionID。
+// 同一账号后一次登录直接覆盖前一次：库里只留最新的会话 ID，
+// 旧 token 的 jti 对不上，下一次请求就会被中间件踢下线。
+// 这是单条 UPDATE，并发登录时由 Postgres 的行锁保证最后提交的那个生效。
+// 故意不改 version / updated_at：登录不算修改用户资料，不该影响乐观锁。
+func (r *Repo) SetActiveSession(ctx context.Context, userID int64, sessionID string) error {
+	tag, err := r.pool.Exec(ctx,
+		`UPDATE users SET active_session_id = $1 WHERE id = $2`,
+		sessionID, userID,
+	)
+	if err != nil {
+		return fmt.Errorf("更新用户 %d 的会话: %w", userID, err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// IsSessionActive 判断 sessionID 是否仍是该用户当前唯一有效的会话。
+// 用户不存在、从未登录、或者已被更新的登录顶掉，都返回 false。
+func (r *Repo) IsSessionActive(ctx context.Context, userID int64, sessionID string) (bool, error) {
+	if sessionID == "" {
+		return false, nil
+	}
+	var active bool
+	err := r.pool.QueryRow(ctx,
+		`SELECT EXISTS (SELECT 1 FROM users WHERE id = $1 AND active_session_id = $2)`,
+		userID, sessionID,
+	).Scan(&active)
+	if err != nil {
+		return false, fmt.Errorf("查询用户 %d 的会话: %w", userID, err)
+	}
+	return active, nil
+}
+
 func (r *Repo) Create(ctx context.Context, name string) (*User, error) {
 	var u User
 	err := r.pool.QueryRow(ctx, insertUser, name).

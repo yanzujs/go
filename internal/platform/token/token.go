@@ -35,7 +35,8 @@ func NewManager(secret []byte, ttl time.Duration) *Manager {
 }
 
 // Issue 为用户签发一个 token，同时返回过期时间给前端展示/判断。
-func (m *Manager) Issue(userID int64, name string) (string, time.Time, error) {
+// sessionID 写进标准 jti 声明：服务端靠它判断这个 token 是否仍是当前会话。
+func (m *Manager) Issue(userID int64, name, sessionID string) (string, time.Time, error) {
 	now := time.Now()
 	exp := now.Add(m.ttl)
 
@@ -44,6 +45,7 @@ func (m *Manager) Issue(userID int64, name string) (string, time.Time, error) {
 	claims := Claims{
 		UserID:    userID,
 		Name:      name,
+		ID:        sessionID,
 		Subject:   strconv.FormatInt(userID, 10),
 		IssuedAt:  jwt.NewNumericDate(now),
 		ExpiresAt: jwt.NewNumericDate(exp),
@@ -67,7 +69,9 @@ func (m *Manager) Parse(raw string) (*Claims, error) {
 		// 没带 exp 的 token 一律不认，避免签发永不过期的凭证。
 		jwt.WithExpirationRequired(),
 	)
-	if err != nil {
+	// 没带 jti 的 token 一律不认：那是在单会话上线前签发的旧 token，
+	// 没有会话可以核对，放进来就等于绕过了“后者登录顶掉前者”。
+	if err != nil || claims.ID == "" {
 		return nil, ErrInvalid
 	}
 	return &claims, nil

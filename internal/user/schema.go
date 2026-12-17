@@ -27,6 +27,10 @@ var schemaPatches = []string{
 		ADD COLUMN IF NOT EXISTS username TEXT`,
 	`ALTER TABLE users
 		ADD COLUMN IF NOT EXISTS password_hash TEXT`,
+	// 单会话：记录该用户当前唯一有效的登录会话（对应 token 的 jti）。
+	// 再次登录会覆盖旧值，旧 token 的 jti 对不上就被 RequireAuth 拒绝。
+	`ALTER TABLE users
+		ADD COLUMN IF NOT EXISTS active_session_id TEXT`,
 	// Postgres 的唯一索引允许多个 NULL，正好满足"大多数用户没有登录名"。
 	`CREATE UNIQUE INDEX IF NOT EXISTS users_username_key ON users (username)`,
 }

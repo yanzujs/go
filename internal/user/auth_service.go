@@ -2,6 +2,8 @@ package user
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"strings"
@@ -15,10 +17,11 @@ import (
 )
 
 // credentialRepo 是登录/注册需要的存储能力，比 Repoer 窄得多。
-// 接口定义在使用方，AuthService 的测试只实现这两个方法就够了。
+// 接口定义在使用方，AuthService 的测试只需要实现这几个方法就够了。
 type credentialRepo interface {
 	GetByUsername(ctx context.Context, username string) (*User, string, error)
 	CreateUser(ctx context.Context, username, passwordHash string) (*User, error)
+	SetActiveSession(ctx context.Context, userID int64, sessionID string) error
 }
 
 // dummyHash 用在"用户不存在"的分支里：照样跑一次 bcrypt 比对，
@@ -107,11 +110,30 @@ func (s *AuthService) Login(ctx context.Context, username, password string) (*Lo
 		return nil, apperr.Unauthorized("用户名或密码错误")
 	}
 
-	raw, exp, err := s.tm.Issue(u.ID, u.Name)
+	// 每次登录都生成新的会话 ID，并覆盖库里的“当前会话”。
+	// 该账号之前签发的 token 的 jti 和它不一致，下一次请求就会被踢下线。
+	sid, err := newSessionID()
 	if err != nil {
 		return nil, err
 	}
+	raw, exp, err := s.tm.Issue(u.ID, u.Name, sid)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.repo.SetActiveSession(ctx, u.ID, sid); err != nil {
+		return nil, err
+	}
 	return &LoginResult{Token: raw, ExpiresAt: exp, User: u}, nil
+}
+
+// newSessionID 生成 128 bit 随机会话 ID，用十六进制表示。
+// 用 crypto/rand 而不是自增序号：不可预测，也不同设备之间不会撞。
+func newSessionID() (string, error) {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "", fmt.Errorf("生成会话 ID: %w", err)
+	}
+	return hex.EncodeToString(b[:]), nil
 }
 
 // EnsureAdmin 在启动时按环境变量创建管理员账号：有则跳过，无则新建。

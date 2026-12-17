@@ -5,6 +5,7 @@ import type { User } from './types'
 
 const TOKEN_KEY = 'gindemo.token'
 const USER_KEY = 'gindemo.user'
+const NOTICE_KEY = 'gindemo.auth_notice'
 
 export interface Session {
   token: string
@@ -35,4 +36,16 @@ export function saveSession(token: string, user: User): void {
 export function clearSession(): void {
   localStorage.removeItem(TOKEN_KEY)
   localStorage.removeItem(USER_KEY)
+}
+
+// 被 401 踢回登录页时是整页跳转，报错信息会丢。先存到 sessionStorage，
+// 登录页挂载时取出来提示一次（比如“账号已在其他设备登录”）。
+export function saveAuthNotice(notice: string): void {
+  sessionStorage.setItem(NOTICE_KEY, notice)
+}
+
+export function takeAuthNotice(): string | null {
+  const notice = sessionStorage.getItem(NOTICE_KEY)
+  if (notice) sessionStorage.removeItem(NOTICE_KEY)
+  return notice
 }

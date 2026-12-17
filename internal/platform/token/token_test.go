@@ -10,7 +10,7 @@ import (
 func TestIssueAndParseRoundTrip(t *testing.T) {
 	m := NewManager([]byte("test-secret"), time.Hour)
 
-	raw, exp, err := m.Issue(7, "张三")
+	raw, exp, err := m.Issue(7, "张三", "sid-1")
 	if err != nil {
 		t.Fatalf("签发失败: %v", err)
 	}
@@ -28,12 +28,36 @@ func TestIssueAndParseRoundTrip(t *testing.T) {
 	if claims.Subject != "7" {
 		t.Fatalf("sub = %q, 期望 \"7\"", claims.Subject)
 	}
+	if claims.ID != "sid-1" {
+		t.Fatalf("jti = %q, 期望 \"sid-1\"", claims.ID)
+	}
+}
+
+// 单会话上线前签发的 token 没有 jti，无法核对当前会话，必须一律拒绝。
+func TestParseRejectsTokenWithoutSessionID(t *testing.T) {
+	now := time.Now()
+	claims := Claims{
+		UserID:    1,
+		Name:      "旧 token",
+		Subject:   "1",
+		IssuedAt:  jwt.NewNumericDate(now),
+		ExpiresAt: jwt.NewNumericDate(now.Add(time.Hour)),
+	}
+	raw, err := jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString([]byte("test-secret"))
+	if err != nil {
+		t.Fatalf("构造无 jti token 失败: %v", err)
+	}
+
+	m := NewManager([]byte("test-secret"), time.Hour)
+	if _, err := m.Parse(raw); err == nil {
+		t.Fatal("没有 jti 的 token 应该被拒绝")
+	}
 }
 
 func TestParseRejectsExpiredToken(t *testing.T) {
 	m := NewManager([]byte("test-secret"), -time.Second)
 
-	raw, _, err := m.Issue(1, "过期")
+	raw, _, err := m.Issue(1, "过期", "sid-1")
 	if err != nil {
 		t.Fatalf("签发失败: %v", err)
 	}
@@ -47,7 +71,7 @@ func TestParseRejectsOtherSecret(t *testing.T) {
 	issuer := NewManager([]byte("secret-a"), time.Hour)
 	verifier := NewManager([]byte("secret-b"), time.Hour)
 
-	raw, _, err := issuer.Issue(1, "x")
+	raw, _, err := issuer.Issue(1, "x", "sid-1")
 	if err != nil {
 		t.Fatalf("签发失败: %v", err)
 	}
@@ -60,7 +84,7 @@ func TestParseRejectsOtherSecret(t *testing.T) {
 func TestParseRejectsTamperedPayload(t *testing.T) {
 	m := NewManager([]byte("test-secret"), time.Hour)
 
-	raw, _, err := m.Issue(1, "x")
+	raw, _, err := m.Issue(1, "x", "sid-1")
 	if err != nil {
 		t.Fatalf("签发失败: %v", err)
 	}

@@ -1,4 +1,4 @@
-import { clearSession, getToken } from './session'
+import { clearSession, getToken, saveAuthNotice } from './session'
 import type { LoginResult, Order, Page, Product, ProductStatus, User } from './types'
 
 export interface ListParams {
@@ -69,10 +69,12 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   }
 
   if (!res.ok) {
-    // 401 = token 过期或没登录。清掉本地状态回登录页；
+    // 401 = token 过期、没登录，或同一账号在别处登录后被顶下线。清掉本地状态回登录页；
     // 登录接口自己的 401 是"密码错了"，交给页面提示，不跳转。
     if (res.status === 401 && path !== LOGIN_PATH) {
       clearSession()
+      const reason = (body as { error?: string } | null)?.error
+      saveAuthNotice(reason ?? '登录状态已失效，请重新登录')
       window.location.replace('/login')
     }
     throw new ApiError(res.status, body)

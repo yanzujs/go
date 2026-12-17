@@ -1,9 +1,10 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { App, Button, Card, Form, Input, Typography } from 'antd'
 import { LockOutlined, UserOutlined } from '@ant-design/icons'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { authApi, describeError } from '../api'
 import { useAuth } from '../auth'
+import { takeAuthNotice } from '../session'
 
 interface FormValues {
   username: string
@@ -16,6 +17,12 @@ export default function LoginPage() {
   const navigate = useNavigate()
   const location = useLocation()
   const [loading, setLoading] = useState(false)
+
+  // 从受保护页面被 401 踢回来时，把原因（token 过期 / 账号在别处登录）提示一次
+  useEffect(() => {
+    const notice = takeAuthNotice()
+    if (notice) message.warning(notice)
+  }, [message])
 
   // 被守卫拦下来时会带上想去的地址，登录完直接送回去
   const from = (location.state as { from?: string } | null)?.from ?? '/users'
