@@ -66,7 +66,7 @@ func (f *fakeRepo) Get(_ context.Context, id int64) (*User, error) {
 }
 
 func (f *fakeRepo) Create(_ context.Context, name string) (*User, error) {
-	u := &User{ID: f.nextID, Name: name, Version: 1}
+	u := &User{ID: f.nextID, Name: name, Role: RoleUser, Version: 1}
 	f.nextID++
 	f.users[u.ID] = u
 	return u, nil
@@ -247,6 +247,23 @@ func TestPatchUserConflict(t *testing.T) {
 	}
 	if got.CurrentVersion != 2 {
 		t.Fatalf("current_version = %d, 期望 2, body=%s", got.CurrentVersion, w.Body)
+	}
+}
+
+// 通用更新接口只认 name / version，body 里带 role 必须被忽略，否则普通用户能自己提权。
+func TestPatchUserCannotChangeRole(t *testing.T) {
+	repo := newFakeRepo()
+	r := newTestRouter(t, repo)
+	u, _ := repo.Create(context.Background(), "alice")
+
+	body := fmt.Sprintf(`{"name":"bob","version":%d,"role":"admin"}`, u.Version)
+	w := do(r, http.MethodPatch, fmt.Sprintf("/api/users/%d", u.ID), body)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("状态码 = %d, 期望 %d, body=%s", w.Code, http.StatusOK, w.Body)
+	}
+	if repo.users[u.ID].Role != RoleUser {
+		t.Fatalf("PATCH /users/:id 不应该能改角色, role=%q", repo.users[u.ID].Role)
 	}
 }
 

@@ -4,89 +4,88 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"gindemo/internal/platform/sqlutil"
+	"gindemo/internal/user/userdb"
 )
 
-const (
-	// username 允许为 NULL，扫描进 string 会报错，所以统一 COALESCE 成空串。
-	userColumns = `id, name, COALESCE(username, '') AS username, version, created_at, updated_at`
-	insertUser  = `INSERT INTO users (name) VALUES ($1) RETURNING ` + userColumns
-)
-
-// Repo 只负责和数据库打交道：拼 SQL、扫描结果。它不认识 HTTP，也不 import gin。
+// Repo 只负责和数据库打交道：执行 sqlc 生成的查询、把行模型转成领域模型、
+// 翻译领域错误。SQL 全部在 internal/user/queries.sql 里，userdb 是
+// `sqlc generate` 根据 schema 和它生成的类型安全代码，不允许手改。
 type Repo struct {
 	pool *pgxpool.Pool
+	q    *userdb.Queries
 }
 
 func NewRepo(pool *pgxpool.Pool) *Repo {
-	return &Repo{pool: pool}
+	return &Repo{pool: pool, q: userdb.New(pool)}
 }
 
-// orderClause 只接受白名单里的列和方向，绝不把用户输入直接拼进 SQL。
-func orderClause(sortBy, order string) string {
-	col := "id"
-	switch sortBy {
-	case "name":
-		col = "name"
-	case "created_at":
-		col = "created_at"
-	case "updated_at":
-		col = "updated_at"
+// userFromRow 把 sqlc 的行模型转成领域模型。
+// 数据库里 username/password_hash/active_session_id 允许 NULL，生成的字段是
+// *string；领域层用空串表示"没有"，JSON 形状和之前保持一致。
+// password_hash / active_session_id 是内部字段，故意不放进领域模型。
+func userFromRow(u userdb.User) *User {
+	username := ""
+	if u.Username != nil {
+		username = *u.Username
 	}
+	return &User{
+		ID:        u.ID,
+		Name:      u.Name,
+		Username:  username,
+		Role:      u.Role,
+		Version:   u.Version,
+		CreatedAt: u.CreatedAt,
+		UpdatedAt: u.UpdatedAt,
+	}
+}
 
-	dir := "ASC"
-	if strings.EqualFold(order, "desc") {
-		dir = "DESC"
+func usersFromRows(rows []userdb.User) []User {
+	users := make([]User, 0, len(rows))
+	for _, row := range rows {
+		users = append(users, *userFromRow(row))
 	}
-	return col + " " + dir
+	return users
 }
 
 // List 返回一页数据和过滤后的总条数。
-// 总条数与分页数据分两次查询，逻辑直白，也避免窗口函数在空页时的边界问题。
+// 排序字段和方向直接用参数传进 SQL 的 CASE 表达式，取值白名单由 Service 在
+// 进入 Repo 前校验；这里不拼接任何用户输入到 SQL 字符串里。
 func (r *Repo) List(ctx context.Context, f ListFilter) ([]User, int, error) {
 	pattern := sqlutil.LikePattern(f.Query)
 
-	var total int
-	if err := r.pool.QueryRow(ctx,
-		`SELECT COUNT(*) FROM users WHERE name ILIKE $1 ESCAPE '\'`, pattern,
-	).Scan(&total); err != nil {
+	total, err := r.q.CountUsers(ctx, pattern)
+	if err != nil {
 		return nil, 0, fmt.Errorf("统计用户总数: %w", err)
 	}
 
-	query := `SELECT ` + userColumns + ` FROM users WHERE name ILIKE $1 ESCAPE '\' ORDER BY ` +
-		orderClause(f.SortBy, f.Order) + ` LIMIT $2 OFFSET $3`
-	rows, err := r.pool.Query(ctx, query, pattern, f.Limit, f.Offset)
+	sortBy, sortDir := f.SortBy, f.Order
+	if sortBy == "" {
+		sortBy = "id"
+	}
+	if sortDir == "" {
+		sortDir = "asc"
+	}
+	rows, err := r.q.ListUsers(ctx, userdb.ListUsersParams{
+		Pattern: pattern,
+		SortBy:  sortBy,
+		SortDir: sortDir,
+		Limit:   int64(f.Limit),
+		Offset:  int64(f.Offset),
+	})
 	if err != nil {
 		return nil, 0, fmt.Errorf("查询用户列表: %w", err)
 	}
-	defer rows.Close()
-
-	users := make([]User, 0, f.Limit)
-	for rows.Next() {
-		var u User
-		if err := rows.Scan(&u.ID, &u.Name, &u.Username, &u.Version, &u.CreatedAt, &u.UpdatedAt); err != nil {
-			return nil, 0, fmt.Errorf("扫描用户行: %w", err)
-		}
-		users = append(users, u)
-	}
-	// 遍历结束后一定要检查 rows.Err()，否则会漏掉中途的错误
-	if err := rows.Err(); err != nil {
-		return nil, 0, fmt.Errorf("遍历用户行: %w", err)
-	}
-	return users, total, nil
+	return usersFromRows(rows), int(total), nil
 }
 
 func (r *Repo) Get(ctx context.Context, id int64) (*User, error) {
-	var u User
-	err := r.pool.QueryRow(ctx,
-		`SELECT `+userColumns+` FROM users WHERE id = $1`, id,
-	).Scan(&u.ID, &u.Name, &u.Username, &u.Version, &u.CreatedAt, &u.UpdatedAt)
+	row, err := r.q.GetUser(ctx, id)
 
 	// "查无此人"是业务语义，翻译成领域错误再往上抛
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -95,37 +94,36 @@ func (r *Repo) Get(ctx context.Context, id int64) (*User, error) {
 	if err != nil {
 		return nil, fmt.Errorf("查询用户 %d: %w", id, err)
 	}
-	return &u, nil
+	return userFromRow(row), nil
 }
 
 // GetByUsername 是登录专用查询：一次拿到用户和密码哈希。
 // 哈希单独返回而不是塞进 User，避免它被 JSON 序列化或写进缓存。
 func (r *Repo) GetByUsername(ctx context.Context, username string) (*User, string, error) {
-	var u User
-	var hash string
-	err := r.pool.QueryRow(ctx,
-		`SELECT `+userColumns+`, COALESCE(password_hash, '') FROM users WHERE username = $1`,
-		username,
-	).Scan(&u.ID, &u.Name, &u.Username, &u.Version, &u.CreatedAt, &u.UpdatedAt, &hash)
-
+	row, err := r.q.GetUserByUsername(ctx, username)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, "", ErrNotFound
 	}
 	if err != nil {
 		return nil, "", fmt.Errorf("按用户名查询用户 %q: %w", username, err)
 	}
-	return &u, hash, nil
+	hash := ""
+	if row.PasswordHash != nil {
+		hash = *row.PasswordHash
+	}
+	return userFromRow(row), hash, nil
 }
 
-// CreateUser 建一个可登录的账号。密码只收哈希，明文永远不进这一层。
+// CreateUser 建一个可登录的普通账号。密码只收哈希，明文永远不进这一层。
 // 用户名撞唯一索引时翻译成字段校验错误：预查有竞态（两个请求可能同时通过检查），
-// 唯一索引才是最终裁判，所以这里不预查、直接插。
+// 唯一索引才是最终裁判。角色写死为 RoleUser，注册接口没有提权的入口。
 func (r *Repo) CreateUser(ctx context.Context, username, passwordHash string) (*User, error) {
-	var u User
-	err := r.pool.QueryRow(ctx,
-		`INSERT INTO users (name, username, password_hash) VALUES ($1, $1, $2) RETURNING `+userColumns,
-		username, passwordHash,
-	).Scan(&u.ID, &u.Name, &u.Username, &u.Version, &u.CreatedAt, &u.UpdatedAt)
+	row, err := r.q.CreateCredentialUser(ctx, userdb.CreateCredentialUserParams{
+		Name:         username,
+		Username:     username,
+		PasswordHash: passwordHash,
+		Role:         RoleUser,
+	})
 	if err != nil {
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
@@ -133,22 +131,36 @@ func (r *Repo) CreateUser(ctx context.Context, username, passwordHash string) (*
 		}
 		return nil, fmt.Errorf("创建账号 %q: %w", username, err)
 	}
-	return &u, nil
+	return userFromRow(row), nil
 }
 
-// UpsertCredential 建一个可登录的账号。用户名已存在就什么也不做，
+// UpsertCredential 建一个指定角色的可登录账号。用户名已存在就什么也不做，
 // 这样每次启动都跑一遍也不会把用户后来改的密码重置掉。
 // 返回 true 表示这次真的创建了新账号。
-func (r *Repo) UpsertCredential(ctx context.Context, username, hash string) (bool, error) {
-	tag, err := r.pool.Exec(ctx,
-		`INSERT INTO users (name, username, password_hash) VALUES ($1, $2, $3)
-		 ON CONFLICT (username) DO NOTHING`,
-		username, username, hash,
-	)
+func (r *Repo) UpsertCredential(ctx context.Context, username, hash, role string) (bool, error) {
+	n, err := r.q.UpsertCredential(ctx, userdb.UpsertCredentialParams{
+		Name:         username,
+		Username:     username,
+		PasswordHash: hash,
+		Role:         role,
+	})
 	if err != nil {
 		return false, fmt.Errorf("创建登录账号 %q: %w", username, err)
 	}
-	return tag.RowsAffected() > 0, nil
+	return n > 0, nil
+}
+
+// EnsureRole 把指定用户名的账号角色改成 role，只动角色，不碰密码和其它资料。
+// 用于老库升级后给种子管理员补角色；用户不存在时返回 ErrNotFound。
+func (r *Repo) EnsureRole(ctx context.Context, username, role string) error {
+	n, err := r.q.EnsureRole(ctx, userdb.EnsureRoleParams{Role: role, Username: username})
+	if err != nil {
+		return fmt.Errorf("更新账号 %q 的角色: %w", username, err)
+	}
+	if n == 0 {
+		return ErrNotFound
+	}
+	return nil
 }
 
 // SetActiveSession 把用户当前的登录会话换成 sessionID。
@@ -157,14 +169,14 @@ func (r *Repo) UpsertCredential(ctx context.Context, username, hash string) (boo
 // 这是单条 UPDATE，并发登录时由 Postgres 的行锁保证最后提交的那个生效。
 // 故意不改 version / updated_at：登录不算修改用户资料，不该影响乐观锁。
 func (r *Repo) SetActiveSession(ctx context.Context, userID int64, sessionID string) error {
-	tag, err := r.pool.Exec(ctx,
-		`UPDATE users SET active_session_id = $1 WHERE id = $2`,
-		sessionID, userID,
-	)
+	n, err := r.q.SetActiveSession(ctx, userdb.SetActiveSessionParams{
+		SessionID: sessionID,
+		ID:        userID,
+	})
 	if err != nil {
 		return fmt.Errorf("更新用户 %d 的会话: %w", userID, err)
 	}
-	if tag.RowsAffected() == 0 {
+	if n == 0 {
 		return ErrNotFound
 	}
 	return nil
@@ -176,11 +188,10 @@ func (r *Repo) IsSessionActive(ctx context.Context, userID int64, sessionID stri
 	if sessionID == "" {
 		return false, nil
 	}
-	var active bool
-	err := r.pool.QueryRow(ctx,
-		`SELECT EXISTS (SELECT 1 FROM users WHERE id = $1 AND active_session_id = $2)`,
-		userID, sessionID,
-	).Scan(&active)
+	active, err := r.q.IsSessionActive(ctx, userdb.IsSessionActiveParams{
+		ID:        userID,
+		SessionID: sessionID,
+	})
 	if err != nil {
 		return false, fmt.Errorf("查询用户 %d 的会话: %w", userID, err)
 	}
@@ -188,37 +199,30 @@ func (r *Repo) IsSessionActive(ctx context.Context, userID int64, sessionID stri
 }
 
 func (r *Repo) Create(ctx context.Context, name string) (*User, error) {
-	var u User
-	err := r.pool.QueryRow(ctx, insertUser, name).
-		Scan(&u.ID, &u.Name, &u.Username, &u.Version, &u.CreatedAt, &u.UpdatedAt)
+	row, err := r.q.CreateUser(ctx, name)
 	if err != nil {
 		return nil, fmt.Errorf("创建用户: %w", err)
 	}
-	return &u, nil
+	return userFromRow(row), nil
 }
 
 // Update 用乐观锁实现：只有客户端手里的版本和库里一致才更新。
 // WHERE 里带 version 是原子操作，两个并发请求不可能都成功。
 func (r *Repo) Update(ctx context.Context, id int64, name string, version int64) (*User, error) {
-	var u User
-	err := r.pool.QueryRow(ctx,
-		`UPDATE users
-		 SET name = $1, version = version + 1, updated_at = now()
-		 WHERE id = $2 AND version = $3
-		 RETURNING `+userColumns,
-		name, id, version,
-	).Scan(&u.ID, &u.Name, &u.Username, &u.Version, &u.CreatedAt, &u.UpdatedAt)
-
+	row, err := r.q.UpdateUser(ctx, userdb.UpdateUserParams{
+		Name:    name,
+		ID:      id,
+		Version: version,
+	})
 	if err == nil {
-		return &u, nil
+		return userFromRow(row), nil
 	}
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return nil, fmt.Errorf("更新用户 %d: %w", id, err)
 	}
 
 	// 一行都没更新到，有两种可能：人不存在，或版本对不上。再查一次区分。
-	var current int64
-	err = r.pool.QueryRow(ctx, `SELECT version FROM users WHERE id = $1`, id).Scan(&current)
+	current, err := r.q.GetUserVersion(ctx, id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -229,11 +233,11 @@ func (r *Repo) Update(ctx context.Context, id int64, name string, version int64)
 }
 
 func (r *Repo) Delete(ctx context.Context, id int64) error {
-	tag, err := r.pool.Exec(ctx, `DELETE FROM users WHERE id = $1`, id)
+	n, err := r.q.DeleteUser(ctx, id)
 	if err != nil {
 		return fmt.Errorf("删除用户 %d: %w", id, err)
 	}
-	if tag.RowsAffected() == 0 {
+	if n == 0 {
 		return ErrNotFound
 	}
 	return nil
@@ -249,15 +253,14 @@ func (r *Repo) CreateBatch(ctx context.Context, names []string) ([]User, error) 
 	// 这个 defer 保证任何提前 return 都会回滚，不会留下半截数据。
 	defer func() { _ = tx.Rollback(ctx) }()
 
+	qtx := r.q.WithTx(tx)
 	users := make([]User, 0, len(names))
 	for _, name := range names {
-		var u User
-		err := tx.QueryRow(ctx, insertUser, name).
-			Scan(&u.ID, &u.Name, &u.Username, &u.Version, &u.CreatedAt, &u.UpdatedAt)
+		row, err := qtx.CreateUser(ctx, name)
 		if err != nil {
 			return nil, fmt.Errorf("批量插入 %q: %w", name, err)
 		}
-		users = append(users, u)
+		users = append(users, *userFromRow(row))
 	}
 
 	if err := tx.Commit(ctx); err != nil {

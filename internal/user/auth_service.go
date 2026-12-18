@@ -137,11 +137,23 @@ func newSessionID() (string, error) {
 }
 
 // EnsureAdmin 在启动时按环境变量创建管理员账号：有则跳过，无则新建。
+// 老库升级后已有同名账号的角色是迁移默认的 user，这里把它补成 admin，
+// 但不会重置已有密码。
 // 返回 true 表示这次真的建了。
 func EnsureAdmin(ctx context.Context, r *Repo, username, password string) (bool, error) {
 	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
 	if err != nil {
 		return false, fmt.Errorf("计算密码哈希: %w", err)
 	}
-	return r.UpsertCredential(ctx, username, string(hash))
+	created, err := r.UpsertCredential(ctx, username, string(hash), RoleAdmin)
+	if err != nil {
+		return false, err
+	}
+	if created {
+		return true, nil
+	}
+	if err := r.EnsureRole(ctx, username, RoleAdmin); err != nil {
+		return false, err
+	}
+	return false, nil
 }

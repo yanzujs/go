@@ -13,6 +13,8 @@ export interface User {
   name: string
   /** 登录名；没有登录名的普通用户为空串 */
   username?: string
+  /** RBAC 角色：user 普通用户，admin 管理员 */
+  role: 'user' | 'admin'
   version: number
   created_at: string
   updated_at: string

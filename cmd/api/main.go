@@ -18,6 +18,7 @@ import (
 
 	"gindemo/internal/middleware"
 	"gindemo/internal/order"
+	"gindemo/internal/platform/db"
 	"gindemo/internal/platform/token"
 	"gindemo/internal/product"
 	"gindemo/internal/user"
@@ -50,22 +51,19 @@ func main() {
 	}
 	logger.Info("数据库已连接", "dsn", dsn)
 
-	// 2. 组装依赖：repo → cache → service → handler。
+	// 2. 应用版本化迁移：表结构只由 internal/platform/db/migrations 里的 SQL 定义，
+	// 已执行过的版本记录在 goose_db_version 表中，重复启动不会重跑。
+	migrateCtx, cancelMigrate := context.WithTimeout(context.Background(), 30*time.Second)
+	if err := db.Migrate(migrateCtx, pool); err != nil {
+		cancelMigrate()
+		fatal(logger, "执行数据库迁移失败", err)
+	}
+	cancelMigrate()
+
+	// 3. 组装依赖：repo → cache → service → handler。
 	// 没有 Spring 那种容器，依赖就是构造函数一行行传进去。
 	repo := user.NewRepo(pool)
-	if err := repo.EnsureSchema(ctx); err != nil {
-		fatal(logger, "初始化用户表失败", err)
-	}
-
 	productRepo := product.NewRepo(pool)
-	if err := productRepo.EnsureSchema(ctx); err != nil {
-		fatal(logger, "初始化商品表失败", err)
-	}
-
-	orderRepo := order.NewRepo(pool)
-	if err := orderRepo.EnsureSchema(ctx); err != nil {
-		fatal(logger, "初始化订单表失败", err)
-	}
 
 	redisURL := os.Getenv("REDIS_URL")
 	cache, err := user.NewCache(ctx, redisURL)
@@ -108,7 +106,7 @@ func main() {
 		logger.Warn("SEED_ADMIN_PASSWORD 未设置，当前没有可登录的账号")
 	}
 
-	// 3. 中间件 + 路由
+	// 4. 中间件 + 路由
 	r := gin.New()
 
 	// 每 IP 平均 20 req/s，允许瞬时突发 40 个；可用环境变量覆盖，方便演示和压测
@@ -142,7 +140,7 @@ func main() {
 
 	r.GET("/health", health(pool)) // 基础设施探针，不属于任何业务域，留在 main
 
-	// 4. 启动 + 优雅关闭
+	// 5. 启动 + 优雅关闭
 	srv := &http.Server{Addr: ":8080", Handler: r}
 	go func() {
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {

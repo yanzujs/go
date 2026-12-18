@@ -4,37 +4,57 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"gindemo/internal/order/orderdb"
 	"gindemo/internal/platform/db"
 )
 
-const orderColumns = `id, user_id, total_cents, status, created_at, updated_at`
-
-// Repo 持有 Querier：放在池上可以读订单，放进事务里可以"扣库存 + 建订单"一起提交。
+// Repo 只负责和数据库打交道：执行 sqlc 生成的查询、把行模型转成领域模型、
+// 翻译领域错误。SQL 全部在 internal/order/queries.sql 里。
+//
+// Repo 持有由 DBTX 构造的 Queries：放在池上可以读订单，放进事务里可以
+// "扣库存 + 建订单"一起提交。
 type Repo struct {
-	q db.Querier
+	q *orderdb.Queries
 }
 
 func NewRepo(q db.Querier) *Repo {
-	return &Repo{q: q}
+	return &Repo{q: orderdb.New(q)}
 }
 
-func orderClause(sortBy, order string) string {
-	col := "id"
-	switch sortBy {
-	case "total_cents", "status", "created_at", "updated_at":
-		col = sortBy
+func orderFromRow(o orderdb.Order) *Order {
+	return &Order{
+		ID:         o.ID,
+		UserID:     o.UserID,
+		TotalCents: o.TotalCents,
+		Status:     o.Status,
+		CreatedAt:  o.CreatedAt,
+		UpdatedAt:  o.UpdatedAt,
 	}
+}
 
-	dir := "ASC"
-	if strings.EqualFold(order, "desc") {
-		dir = "DESC"
+func ordersFromRows(rows []orderdb.Order) []Order {
+	orders := make([]Order, 0, len(rows))
+	for _, row := range rows {
+		orders = append(orders, *orderFromRow(row))
 	}
-	return col + " " + dir
+	return orders
+}
+
+func itemsFromRows(rows []orderdb.GetOrderItemsRow) []Item {
+	items := make([]Item, 0, len(rows))
+	for _, row := range rows {
+		items = append(items, Item{
+			ProductID:      row.ProductID,
+			ProductName:    row.ProductName,
+			UnitPriceCents: row.UnitPriceCents,
+			Quantity:       row.Quantity,
+		})
+	}
+	return items
 }
 
 // Create 写入订单头和明细。它假定调用方已经把它放进事务里：
@@ -49,19 +69,17 @@ func (r *Repo) Create(ctx context.Context, userID int64, items []Item, idempoten
 		total += it.UnitPriceCents * int64(it.Quantity)
 	}
 
-	// 空串要转成 NULL，否则所有"不带幂等键"的订单会互相冲突。
-	var key any
+	// 空串要传 NULL，否则所有"不带幂等键"的订单会互相冲突。
+	var key *string
 	if idempotencyKey != "" {
-		key = idempotencyKey
+		key = &idempotencyKey
 	}
 
-	var o Order
-	err := r.q.QueryRow(ctx,
-		`INSERT INTO orders (user_id, total_cents, idempotency_key) VALUES ($1, $2, $3)
-		 ON CONFLICT (user_id, idempotency_key) DO NOTHING
-		 RETURNING `+orderColumns,
-		userID, total, key,
-	).Scan(&o.ID, &o.UserID, &o.TotalCents, &o.Status, &o.CreatedAt, &o.UpdatedAt)
+	row, err := r.q.CreateOrder(ctx, orderdb.CreateOrderParams{
+		UserID:         userID,
+		TotalCents:     total,
+		IdempotencyKey: key,
+	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, errDuplicateKey
 	}
@@ -74,26 +92,25 @@ func (r *Repo) Create(ctx context.Context, userID int64, items []Item, idempoten
 		return nil, fmt.Errorf("创建订单: %w", err)
 	}
 
+	o := orderFromRow(row)
 	for _, it := range items {
-		if _, err := r.q.Exec(ctx,
-			`INSERT INTO order_items (order_id, product_id, product_name, unit_price_cents, quantity)
-			 VALUES ($1, $2, $3, $4, $5)`,
-			o.ID, it.ProductID, it.ProductName, it.UnitPriceCents, it.Quantity,
-		); err != nil {
+		if err := r.q.InsertOrderItem(ctx, orderdb.InsertOrderItemParams{
+			OrderID:        o.ID,
+			ProductID:      it.ProductID,
+			ProductName:    it.ProductName,
+			UnitPriceCents: it.UnitPriceCents,
+			Quantity:       it.Quantity,
+		}); err != nil {
 			return nil, fmt.Errorf("写入订单明细: %w", err)
 		}
 	}
 
 	o.Items = items
-	return &o, nil
+	return o, nil
 }
 
 func (r *Repo) Get(ctx context.Context, id int64) (*Order, error) {
-	var o Order
-	err := r.q.QueryRow(ctx,
-		`SELECT `+orderColumns+` FROM orders WHERE id = $1`, id,
-	).Scan(&o.ID, &o.UserID, &o.TotalCents, &o.Status, &o.CreatedAt, &o.UpdatedAt)
-
+	row, err := r.q.GetOrder(ctx, id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -101,39 +118,23 @@ func (r *Repo) Get(ctx context.Context, id int64) (*Order, error) {
 		return nil, fmt.Errorf("查询订单 %d: %w", id, err)
 	}
 
-	rows, err := r.q.Query(ctx,
-		`SELECT product_id, product_name, unit_price_cents, quantity
-		 FROM order_items WHERE order_id = $1 ORDER BY id`, id)
+	itemRows, err := r.q.GetOrderItems(ctx, id)
 	if err != nil {
 		return nil, fmt.Errorf("查询订单 %d 明细: %w", id, err)
 	}
-	defer rows.Close()
 
-	items := make([]Item, 0, 4)
-	for rows.Next() {
-		var it Item
-		if err := rows.Scan(&it.ProductID, &it.ProductName, &it.UnitPriceCents, &it.Quantity); err != nil {
-			return nil, fmt.Errorf("扫描订单明细: %w", err)
-		}
-		items = append(items, it)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("遍历订单明细: %w", err)
-	}
-
-	o.Items = items
-	return &o, nil
+	o := orderFromRow(row)
+	o.Items = itemsFromRows(itemRows)
+	return o, nil
 }
 
 // GetByIdempotencyKey 按"用户 + 幂等键"找已经下过的单。
 // 返回 ErrNotFound 表示这个键还没用过，可以放心下单。
 func (r *Repo) GetByIdempotencyKey(ctx context.Context, userID int64, key string) (*Order, error) {
-	var id int64
-	err := r.q.QueryRow(ctx,
-		`SELECT id FROM orders WHERE user_id = $1 AND idempotency_key = $2`,
-		userID, key,
-	).Scan(&id)
-
+	id, err := r.q.GetOrderIDByIdempotencyKey(ctx, orderdb.GetOrderIDByIdempotencyKeyParams{
+		UserID:         userID,
+		IdempotencyKey: key,
+	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -146,24 +147,19 @@ func (r *Repo) GetByIdempotencyKey(ctx context.Context, userID int64, key string
 // UpdateStatus 是条件更新：只有当前状态等于 from 才会改，把校验和写入合成一条原子语句。
 // 0 行时再查一次，区分"订单不存在"(404) 和"状态已经变了"(409)。
 func (r *Repo) UpdateStatus(ctx context.Context, id int64, from, to string) (*Order, error) {
-	var o Order
-	err := r.q.QueryRow(ctx,
-		`UPDATE orders
-		 SET status = $3, updated_at = now()
-		 WHERE id = $1 AND status = $2
-		 RETURNING `+orderColumns,
-		id, from, to,
-	).Scan(&o.ID, &o.UserID, &o.TotalCents, &o.Status, &o.CreatedAt, &o.UpdatedAt)
-
+	row, err := r.q.UpdateOrderStatus(ctx, orderdb.UpdateOrderStatusParams{
+		Status:     to,
+		ID:         id,
+		FromStatus: from,
+	})
 	if err == nil {
-		return &o, nil
+		return orderFromRow(row), nil
 	}
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return nil, fmt.Errorf("更新订单 %d 状态: %w", id, err)
 	}
 
-	var current string
-	err = r.q.QueryRow(ctx, `SELECT status FROM orders WHERE id = $1`, id).Scan(&current)
+	current, err := r.q.GetOrderStatus(ctx, id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -175,31 +171,27 @@ func (r *Repo) UpdateStatus(ctx context.Context, id int64, from, to string) (*Or
 
 // List 返回订单头，不带明细（列表页通常不需要每单的明细）。
 func (r *Repo) List(ctx context.Context, f ListFilter) ([]Order, int, error) {
-	var total int
-	if err := r.q.QueryRow(ctx,
-		`SELECT COUNT(*) FROM orders WHERE ($1 = 0 OR user_id = $1)`, f.UserID,
-	).Scan(&total); err != nil {
+	total, err := r.q.CountOrders(ctx, f.UserID)
+	if err != nil {
 		return nil, 0, fmt.Errorf("统计订单总数: %w", err)
 	}
 
-	query := `SELECT ` + orderColumns + ` FROM orders WHERE ($1 = 0 OR user_id = $1) ORDER BY ` +
-		orderClause(f.SortBy, f.Order) + ` LIMIT $2 OFFSET $3`
-	rows, err := r.q.Query(ctx, query, f.UserID, f.Limit, f.Offset)
+	sortBy, sortDir := f.SortBy, f.Order
+	if sortBy == "" {
+		sortBy = "id"
+	}
+	if sortDir == "" {
+		sortDir = "asc"
+	}
+	rows, err := r.q.ListOrders(ctx, orderdb.ListOrdersParams{
+		UserID:  f.UserID,
+		SortBy:  sortBy,
+		SortDir: sortDir,
+		Limit:   int64(f.Limit),
+		Offset:  int64(f.Offset),
+	})
 	if err != nil {
 		return nil, 0, fmt.Errorf("查询订单列表: %w", err)
 	}
-	defer rows.Close()
-
-	orders := make([]Order, 0, f.Limit)
-	for rows.Next() {
-		var o Order
-		if err := rows.Scan(&o.ID, &o.UserID, &o.TotalCents, &o.Status, &o.CreatedAt, &o.UpdatedAt); err != nil {
-			return nil, 0, fmt.Errorf("扫描订单行: %w", err)
-		}
-		orders = append(orders, o)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, 0, fmt.Errorf("遍历订单行: %w", err)
-	}
-	return orders, total, nil
+	return ordersFromRows(rows), int(total), nil
 }

@@ -1,0 +1,49 @@
+version: "2"
+sql:
+  - engine: "postgresql"
+    schema: "internal/platform/db/migrations"
+    queries: "internal/user/queries.sql"
+    gen:
+      go:
+        package: "userdb"
+        out: "internal/user/userdb"
+        sql_package: "pgx/v5"
+        emit_empty_slices: true
+        emit_pointers_for_null_types: true
+        overrides:
+          - db_type: "timestamptz"
+            go_type: "time.Time"
+          - db_type: "pg_catalog.int4"
+            go_type: "int"
+
+  - engine: "postgresql"
+    schema: "internal/platform/db/migrations"
+    queries: "internal/product/queries.sql"
+    gen:
+      go:
+        package: "productdb"
+        out: "internal/product/productdb"
+        sql_package: "pgx/v5"
+        emit_empty_slices: true
+        emit_pointers_for_null_types: true
+        overrides:
+          - db_type: "timestamptz"
+            go_type: "time.Time"
+          - db_type: "pg_catalog.int4"
+            go_type: "int"
+
+  - engine: "postgresql"
+    schema: "internal/platform/db/migrations"
+    queries: "internal/order/queries.sql"
+    gen:
+      go:
+        package: "orderdb"
+        out: "internal/order/orderdb"
+        sql_package: "pgx/v5"
+        emit_empty_slices: true
+        emit_pointers_for_null_types: true
+        overrides:
+          - db_type: "timestamptz"
+            go_type: "time.Time"
+          - db_type: "pg_catalog.int4"
+            go_type: "int"

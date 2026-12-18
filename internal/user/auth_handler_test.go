@@ -53,7 +53,7 @@ func (f *fakeCredRepo) CreateUser(_ context.Context, username, hash string) (*Us
 		return nil, invalid("username", "用户名已被使用")
 	}
 	f.created = append(f.created, createdUser{username: username, hash: hash})
-	return &User{ID: 2, Name: username, Username: username, Version: 1}, nil
+	return &User{ID: 2, Name: username, Username: username, Role: RoleUser, Version: 1}, nil
 }
 
 func (f *fakeCredRepo) SetActiveSession(_ context.Context, userID int64, sessionID string) error {
@@ -87,7 +87,7 @@ func newLoginFixture(t *testing.T, password string) *fakeCredRepo {
 		t.Fatalf("生成哈希失败: %v", err)
 	}
 	return &fakeCredRepo{
-		user: &User{ID: 1, Name: "管理员", Username: "admin", Version: 1},
+		user: &User{ID: 1, Name: "管理员", Username: "admin", Role: RoleAdmin, Version: 1},
 		hash: string(hash),
 	}
 }
@@ -320,5 +320,25 @@ func TestRegisterValidation(t *testing.T) {
 				t.Fatal("校验失败时不应该落库")
 			}
 		})
+	}
+}
+
+// 注册请求里就算带了 role 也不能提权：普通注册永远是普通用户。
+func TestRegisterCannotChooseAdminRole(t *testing.T) {
+	repo := &fakeCredRepo{}
+	r, _ := newAuthTestRouter(t, repo)
+
+	w := do(r, http.MethodPost, "/api/auth/register",
+		`{"username":"alice","password":"s3cret-pass","role":"admin"}`)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("状态码 = %d, 期望 %d, body=%s", w.Code, http.StatusCreated, w.Body)
+	}
+
+	var res RegisterResult
+	if err := json.Unmarshal(w.Body.Bytes(), &res); err != nil {
+		t.Fatalf("解析响应失败: %v, body=%s", err, w.Body)
+	}
+	if res.User == nil || res.User.Role != RoleUser {
+		t.Fatalf("注册返回的 user = %+v, 期望 role=%s", res.User, RoleUser)
 	}
 }
