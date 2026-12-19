@@ -3,6 +3,7 @@ package middleware
 import (
 	"context"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -53,6 +54,25 @@ func RequireAuth(tm *token.Manager, sessions SessionChecker) gin.HandlerFunc {
 		}
 
 		c.Set(CurrentUserKey, claims)
+		c.Next()
+	}
+}
+
+// RequireRole 要求当前登录用户的角色在允许列表里。
+// 必须挂在 RequireAuth 后面：角色来自它放进 gin.Context 的 claims。
+// 已登录但角色不符统一返回 403（"知道你是谁，但你不能做这件事"），
+// 和 401（"不知道你是谁"）区分开。
+func RequireRole(roles ...string) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		claims, ok := CurrentUser(c)
+		if !ok {
+			abortUnauthorized(c)
+			return
+		}
+		if !slices.Contains(roles, claims.Role) {
+			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "无权限执行此操作"})
+			return
+		}
 		c.Next()
 	}
 }

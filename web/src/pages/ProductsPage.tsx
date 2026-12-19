@@ -16,6 +16,7 @@ import type { TableProps } from 'antd'
 import { PlusOutlined } from '@ant-design/icons'
 import dayjs from 'dayjs'
 import { ApiError, describeError, productsApi } from '../api'
+import { useAuth } from '../auth'
 import type { Product, ProductStatus } from '../types'
 
 interface FormValues {
@@ -29,6 +30,8 @@ const yuan = (cents: number) => `¥${(cents / 100).toFixed(2)}`
 
 export default function ProductsPage() {
   const { message } = App.useApp()
+  const { user } = useAuth()
+  const isAdmin = user?.role === 'admin'
 
   const [rows, setRows] = useState<Product[]>([])
   const [total, setTotal] = useState(0)
@@ -180,25 +183,29 @@ export default function ProductsPage() {
       width: 180,
       render: (v: string) => dayjs(v).format('YYYY-MM-DD HH:mm:ss'),
     },
-    {
-      title: '操作',
-      width: 200,
-      render: (_, p) => (
-        <Space size={0}>
-          <Button type="link" size="small" onClick={() => openEdit(p)}>
-            编辑
-          </Button>
-          <Button type="link" size="small" onClick={() => toggleStatus(p)}>
-            {p.status === 'on_sale' ? '下架' : '上架'}
-          </Button>
-          <Popconfirm title={`删除商品「${p.name}」？`} onConfirm={() => remove(p)}>
-            <Button type="link" size="small" danger>
-              删除
-            </Button>
-          </Popconfirm>
-        </Space>
-      ),
-    },
+    ...(isAdmin
+      ? [
+          {
+            title: '操作',
+            width: 200,
+            render: (_: unknown, p: Product) => (
+              <Space size={0}>
+                <Button type="link" size="small" onClick={() => openEdit(p)}>
+                  编辑
+                </Button>
+                <Button type="link" size="small" onClick={() => toggleStatus(p)}>
+                  {p.status === 'on_sale' ? '下架' : '上架'}
+                </Button>
+                <Popconfirm title={`删除商品「${p.name}」？`} onConfirm={() => remove(p)}>
+                  <Button type="link" size="small" danger>
+                    删除
+                  </Button>
+                </Popconfirm>
+              </Space>
+            ),
+          },
+        ]
+      : []),
   ]
 
   return (
@@ -213,9 +220,11 @@ export default function ProductsPage() {
             setPage(1)
           }}
         />
-        <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>
-          新建商品
-        </Button>
+        {isAdmin && (
+          <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>
+            新建商品
+          </Button>
+        )}
       </Space>
 
       <Table<Product>

@@ -80,7 +80,7 @@ func TestRequireAuthRejectsInvalidToken(t *testing.T) {
 
 func TestRequireAuthSetsClaims(t *testing.T) {
 	tm := token.NewManager([]byte("test-secret"), time.Hour)
-	raw, _, err := tm.Issue(42, "李四", "sid-1")
+	raw, _, err := tm.Issue(42, "李四", "admin", "sid-1")
 	if err != nil {
 		t.Fatalf("签发失败: %v", err)
 	}
@@ -122,7 +122,7 @@ func TestRequireAuthSetsClaims(t *testing.T) {
 // 同一账号又登录了一次：旧 token 签名没问题、也没过期，但已经不是当前会话，必须 401。
 func TestRequireAuthRejectsTokenKickedByNewLogin(t *testing.T) {
 	tm := token.NewManager([]byte("test-secret"), time.Hour)
-	raw, _, err := tm.Issue(42, "李四", "旧会话")
+	raw, _, err := tm.Issue(42, "李四", "user", "旧会话")
 	if err != nil {
 		t.Fatalf("签发失败: %v", err)
 	}
@@ -155,7 +155,7 @@ func TestRequireAuthRejectsTokenKickedByNewLogin(t *testing.T) {
 // 会话存储故障时不能 fail open（放行），用 503 而不是假装未登录。
 func TestRequireAuthFailsClosedWhenSessionCheckErrors(t *testing.T) {
 	tm := token.NewManager([]byte("test-secret"), time.Hour)
-	raw, _, err := tm.Issue(42, "李四", "sid-1")
+	raw, _, err := tm.Issue(42, "李四", "user", "sid-1")
 	if err != nil {
 		t.Fatalf("签发失败: %v", err)
 	}
@@ -187,5 +187,80 @@ func TestCurrentUserWithoutMiddleware(t *testing.T) {
 
 	if w.Code != http.StatusOK {
 		t.Fatalf("状态码 = %d, 期望 %d", w.Code, http.StatusOK)
+	}
+}
+
+// role 匹配时放行到业务 handler。
+func TestRequireRoleAllowsMatchingRole(t *testing.T) {
+	tm := token.NewManager([]byte("test-secret"), time.Hour)
+	raw, _, err := tm.Issue(7, "管理员", "admin", "sid-1")
+	if err != nil {
+		t.Fatalf("签发失败: %v", err)
+	}
+
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	r.Use(RequireAuth(tm, &fakeSessions{active: true}), RequireRole("admin"))
+	reached := false
+	r.GET("/x", func(c *gin.Context) {
+		reached = true
+		c.Status(http.StatusOK)
+	})
+
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/x", nil)
+	req.Header.Set("Authorization", "Bearer "+raw)
+	r.ServeHTTP(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("状态码 = %d, 期望 %d, body=%s", w.Code, http.StatusOK, w.Body)
+	}
+	if !reached {
+		t.Fatal("admin 应该能进入业务 handler")
+	}
+}
+
+// 已登录但角色不符：必须 403，而且不能进入业务 handler。
+func TestRequireRoleRejectsOtherRole(t *testing.T) {
+	tm := token.NewManager([]byte("test-secret"), time.Hour)
+	raw, _, err := tm.Issue(7, "普通用户", "user", "sid-1")
+	if err != nil {
+		t.Fatalf("签发失败: %v", err)
+	}
+
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	r.Use(RequireAuth(tm, &fakeSessions{active: true}), RequireRole("admin"))
+	reached := false
+	r.GET("/x", func(c *gin.Context) {
+		reached = true
+		c.Status(http.StatusOK)
+	})
+
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/x", nil)
+	req.Header.Set("Authorization", "Bearer "+raw)
+	r.ServeHTTP(w, req)
+
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("状态码 = %d, 期望 %d, body=%s", w.Code, http.StatusForbidden, w.Body)
+	}
+	if !strings.Contains(w.Body.String(), "无权限") {
+		t.Fatalf("403 应该说明是无权限: %s", w.Body)
+	}
+	if reached {
+		t.Fatal("角色不符的请求不应该进入业务 handler")
+	}
+}
+
+// RequireRole 单独使用（前面没挂 RequireAuth）时并没有身份，必须 401 而不是放行。
+func TestRequireRoleWithoutClaims(t *testing.T) {
+	r := newTestEngine(RequireRole("admin"))
+
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/x", nil))
+
+	if w.Code != http.StatusUnauthorized {
+		t.Fatalf("状态码 = %d, 期望 %d, body=%s", w.Code, http.StatusUnauthorized, w.Body)
 	}
 }

@@ -134,9 +134,14 @@ func main() {
 
 	// 其余业务接口全部要求登录：分组就是给同一批路由套同一串中间件。
 	protected := api.Group("", middleware.RequireAuth(tokens, repo))
-	users.Register(protected)
+	users.Register(protected) // GET /users/me：看自己的资料
 	products.Register(protected)
 	orders.Register(protected)
+
+	// 管理接口再叠一层角色校验：只有 admin 能管理用户、维护商品。
+	admin := protected.Group("", middleware.RequireRole(user.RoleAdmin))
+	users.RegisterAdmin(admin)
+	products.RegisterAdmin(admin)
 
 	r.GET("/health", health(pool)) // 基础设施探针，不属于任何业务域，留在 main
 

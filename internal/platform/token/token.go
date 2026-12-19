@@ -14,9 +14,11 @@ import (
 // Claims 是 token 里携带的身份信息。
 // JWT 的 payload 只是 base64，任何人都能解出来，所以这里只放"你是谁"，
 // 绝不放密码——真正的密码校验发生在登录接口里。
+// Role 是签发时的角色，管理接口的鉴权直接读它；角色被改后要重新登录才生效。
 type Claims struct {
 	UserID int64  `json:"uid"`
 	Name   string `json:"name"`
+	Role   string `json:"role"`
 	jwt.RegisteredClaims
 }
 
@@ -36,7 +38,7 @@ func NewManager(secret []byte, ttl time.Duration) *Manager {
 
 // Issue 为用户签发一个 token，同时返回过期时间给前端展示/判断。
 // sessionID 写进标准 jti 声明：服务端靠它判断这个 token 是否仍是当前会话。
-func (m *Manager) Issue(userID int64, name, sessionID string) (string, time.Time, error) {
+func (m *Manager) Issue(userID int64, name, role, sessionID string) (string, time.Time, error) {
 	now := time.Now()
 	exp := now.Add(m.ttl)
 
@@ -45,6 +47,7 @@ func (m *Manager) Issue(userID int64, name, sessionID string) (string, time.Time
 	claims := Claims{
 		UserID:    userID,
 		Name:      name,
+		Role:      role,
 		ID:        sessionID,
 		Subject:   strconv.FormatInt(userID, 10),
 		IssuedAt:  jwt.NewNumericDate(now),

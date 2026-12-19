@@ -116,8 +116,8 @@ func TestLoginSuccess(t *testing.T) {
 	if err != nil {
 		t.Fatalf("响应里的 token 应该能被校验: %v", err)
 	}
-	if claims.UserID != 1 || claims.Name != "管理员" {
-		t.Fatalf("claims = %+v", claims)
+	if claims.UserID != 1 || claims.Name != "管理员" || claims.Role != RoleAdmin {
+		t.Fatalf("claims = %+v, 期望 uid=1 name=管理员 role=%s", claims, RoleAdmin)
 	}
 	if claims.ID == "" || claims.ID != repo.activeSession {
 		t.Fatalf("token 的 jti = %q, 应该是本次登录写入库里的会话 %q", claims.ID, repo.activeSession)

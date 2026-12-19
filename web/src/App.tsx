@@ -11,9 +11,24 @@ import { useAuth } from './auth'
 const { Sider, Header, Content } = Layout
 
 const menuItems = [
-  { key: '/users', icon: <UserOutlined />, label: <Link to="/users">用户</Link> },
-  { key: '/products', icon: <ShoppingOutlined />, label: <Link to="/products">商品</Link> },
-  { key: '/orders', icon: <ProfileOutlined />, label: <Link to="/orders">订单</Link> },
+  {
+    key: '/users',
+    icon: <UserOutlined />,
+    label: <Link to="/users">用户</Link>,
+    adminOnly: true,
+  },
+  {
+    key: '/products',
+    icon: <ShoppingOutlined />,
+    label: <Link to="/products">商品</Link>,
+    adminOnly: false,
+  },
+  {
+    key: '/orders',
+    icon: <ProfileOutlined />,
+    label: <Link to="/orders">订单</Link>,
+    adminOnly: false,
+  },
 ]
 
 const titles: Record<string, string> = {
@@ -27,6 +42,8 @@ export default function AppLayout() {
   const selected = `/${pathname.split('/')[1] ?? ''}`
   const { user, signOut } = useAuth()
   const navigate = useNavigate()
+  const isAdmin = user?.role === 'admin'
+  const visibleMenuItems = menuItems.filter((item) => isAdmin || !item.adminOnly)
 
   const logout = () => {
     signOut()
@@ -47,7 +64,7 @@ export default function AppLayout() {
         >
           gin-demo 后台
         </div>
-        <Menu mode="inline" items={menuItems} selectedKeys={[selected]} />
+        <Menu mode="inline" items={visibleMenuItems} selectedKeys={[selected]} />
       </Sider>
 
       <Layout>
@@ -64,7 +81,8 @@ export default function AppLayout() {
           <Space>
             <Typography.Text type="secondary">
               {user?.name}
-              {user?.username ? `（${user.username}）` : ''}
+              {user?.username ? `（${user.username}）` : ''} ·{' '}
+              {isAdmin ? '管理员' : '普通用户'}
             </Typography.Text>
             <Button size="small" icon={<LogoutOutlined />} onClick={logout}>
               退出登录

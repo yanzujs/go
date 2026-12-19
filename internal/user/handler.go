@@ -19,11 +19,15 @@ func NewHandler(svc *Service) *Handler {
 	return &Handler{svc: svc}
 }
 
-// Register 把本域路由挂到调用方给的 group 上（比如 /api）。
-// 这样 main 可以在 group 上统一加鉴权等中间件。
+// Register 挂所有登录用户都能访问的路由：只能看自己的资料。
 func (h *Handler) Register(g *gin.RouterGroup) {
-	g.GET("/users", h.list)
 	g.GET("/users/me", h.getCurrentUserInfo)
+}
+
+// RegisterAdmin 挂用户管理路由。调用方必须把 g 挂在管理员鉴权之后，
+// 否则这些接口仍然谁都能调。
+func (h *Handler) RegisterAdmin(g *gin.RouterGroup) {
+	g.GET("/users", h.list)
 	g.POST("/users", h.create)
 	g.POST("/users/batch", h.createBatch)
 	g.GET("/users/:id", h.get)

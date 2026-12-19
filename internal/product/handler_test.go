@@ -110,7 +110,10 @@ func newTestRouter(t *testing.T, repo Repoer) *gin.Engine {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
-	NewHandler(NewService(repo)).Register(r.Group("/api"))
+	h := NewHandler(NewService(repo))
+	g := r.Group("/api")
+	h.Register(g)
+	h.RegisterAdmin(g)
 	return r
 }
 

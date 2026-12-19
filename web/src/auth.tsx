@@ -74,3 +74,17 @@ export function RequireAuth({ children }: { children: ReactNode }) {
   }
   return <>{children}</>
 }
+
+// RequireAdmin 只让管理员进入；普通用户访问管理页时送回商品页。
+// 前端隐藏只是体验，真正的权限由后端 RequireRole 拦截。
+export function RequireAdmin({ children }: { children: ReactNode }) {
+  const { user } = useAuth()
+
+  if (!user) {
+    return <Navigate to="/login" replace />
+  }
+  if (user.role !== 'admin') {
+    return <Navigate to="/products" replace />
+  }
+  return <>{children}</>
+}

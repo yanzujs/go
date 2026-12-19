@@ -10,7 +10,7 @@ import (
 func TestIssueAndParseRoundTrip(t *testing.T) {
 	m := NewManager([]byte("test-secret"), time.Hour)
 
-	raw, exp, err := m.Issue(7, "张三", "sid-1")
+	raw, exp, err := m.Issue(7, "张三", "admin", "sid-1")
 	if err != nil {
 		t.Fatalf("签发失败: %v", err)
 	}
@@ -22,8 +22,8 @@ func TestIssueAndParseRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("解析失败: %v", err)
 	}
-	if claims.UserID != 7 || claims.Name != "张三" {
-		t.Fatalf("claims = %+v, 期望 uid=7 name=张三", claims)
+	if claims.UserID != 7 || claims.Name != "张三" || claims.Role != "admin" {
+		t.Fatalf("claims = %+v, 期望 uid=7 name=张三 role=admin", claims)
 	}
 	if claims.Subject != "7" {
 		t.Fatalf("sub = %q, 期望 \"7\"", claims.Subject)
@@ -57,7 +57,7 @@ func TestParseRejectsTokenWithoutSessionID(t *testing.T) {
 func TestParseRejectsExpiredToken(t *testing.T) {
 	m := NewManager([]byte("test-secret"), -time.Second)
 
-	raw, _, err := m.Issue(1, "过期", "sid-1")
+	raw, _, err := m.Issue(1, "过期", "user", "sid-1")
 	if err != nil {
 		t.Fatalf("签发失败: %v", err)
 	}
@@ -71,7 +71,7 @@ func TestParseRejectsOtherSecret(t *testing.T) {
 	issuer := NewManager([]byte("secret-a"), time.Hour)
 	verifier := NewManager([]byte("secret-b"), time.Hour)
 
-	raw, _, err := issuer.Issue(1, "x", "sid-1")
+	raw, _, err := issuer.Issue(1, "x", "user", "sid-1")
 	if err != nil {
 		t.Fatalf("签发失败: %v", err)
 	}
@@ -84,7 +84,7 @@ func TestParseRejectsOtherSecret(t *testing.T) {
 func TestParseRejectsTamperedPayload(t *testing.T) {
 	m := NewManager([]byte("test-secret"), time.Hour)
 
-	raw, _, err := m.Issue(1, "x", "sid-1")
+	raw, _, err := m.Issue(1, "x", "user", "sid-1")
 	if err != nil {
 		t.Fatalf("签发失败: %v", err)
 	}

@@ -17,10 +17,15 @@ func NewHandler(svc *Service) *Handler {
 	return &Handler{svc: svc}
 }
 
+// Register 挂所有登录用户都能访问的只读路由：浏览商品不需要管理权限。
 func (h *Handler) Register(g *gin.RouterGroup) {
 	g.GET("/products", h.list)
-	g.POST("/products", h.create)
 	g.GET("/products/:id", h.get)
+}
+
+// RegisterAdmin 挂商品维护路由。调用方必须把 g 挂在管理员鉴权之后。
+func (h *Handler) RegisterAdmin(g *gin.RouterGroup) {
+	g.POST("/products", h.create)
 	g.PATCH("/products/:id", h.update)
 	g.DELETE("/products/:id", h.delete)
 }

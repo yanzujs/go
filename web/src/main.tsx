@@ -6,7 +6,7 @@ import zhCN from 'antd/locale/zh_CN'
 import 'antd/dist/reset.css'
 import './index.css'
 import AppLayout from './App'
-import { AuthProvider, RequireAuth } from './auth'
+import { AuthProvider, RequireAdmin, RequireAuth } from './auth'
 import LoginPage from './pages/LoginPage'
 import UsersPage from './pages/UsersPage'
 import ProductsPage from './pages/ProductsPage'
@@ -28,7 +28,14 @@ createRoot(document.getElementById('root')!).render(
                 }
               >
                 <Route index element={<Navigate to="/users" replace />} />
-                <Route path="/users" element={<UsersPage />} />
+                <Route
+                  path="/users"
+                  element={
+                    <RequireAdmin>
+                      <UsersPage />
+                    </RequireAdmin>
+                  }
+                />
                 <Route path="/products" element={<ProductsPage />} />
                 <Route path="/orders" element={<OrdersPage />} />
                 <Route path="*" element={<Navigate to="/users" replace />} />

@@ -116,7 +116,7 @@ func (s *AuthService) Login(ctx context.Context, username, password string) (*Lo
 	if err != nil {
 		return nil, err
 	}
-	raw, exp, err := s.tm.Issue(u.ID, u.Name, sid)
+	raw, exp, err := s.tm.Issue(u.ID, u.Name, u.Role, sid)
 	if err != nil {
 		return nil, err
 	}

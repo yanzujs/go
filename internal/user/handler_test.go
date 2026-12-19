@@ -114,7 +114,10 @@ func newTestRouter(t *testing.T, repo Repoer) *gin.Engine {
 	t.Cleanup(svc.Close)
 
 	r := gin.New()
-	NewHandler(svc).Register(r.Group("/api"))
+	h := NewHandler(svc)
+	g := r.Group("/api")
+	h.Register(g)
+	h.RegisterAdmin(g)
 	return r
 }
 
@@ -473,7 +476,9 @@ func newAuthedRouter(t *testing.T, repo Repoer, userID int64) *gin.Engine {
 		c.Set(middleware.CurrentUserKey, &token.Claims{UserID: userID})
 		c.Next()
 	})
-	NewHandler(svc).Register(g)
+	h := NewHandler(svc)
+	h.Register(g)
+	h.RegisterAdmin(g)
 	return r
 }
 
