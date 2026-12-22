@@ -49,9 +49,15 @@ function buildQuery(params: Record<string, string | number | undefined>): string
 
 const LOGIN_PATH = '/api/auth/login'
 
+// 后端设置 API_KEY 后，/api 下所有请求（含登录）都必须带 X-API-Key。
+// 在 web/.env.local 写 VITE_API_KEY=<同一个值>，Vite 会在启动/构建时注入。
+// 注意：这个值会被打进浏览器产物，只能当网关级的粗粒度门禁，不能当应用层机密。
+const API_KEY = (import.meta.env.VITE_API_KEY as string | undefined)?.trim()
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const headers = new Headers(init?.headers)
   if (init?.body) headers.set('Content-Type', 'application/json')
+  if (API_KEY) headers.set('X-API-Key', API_KEY)
 
   // 除了登录本身，所有请求都自动带上 token
   const token = getToken()

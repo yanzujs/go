@@ -124,9 +124,13 @@ func main() {
 		limiter.Middleware(),
 	)
 
+	// API_KEY 是网关级的可选门禁：设置后 /api 下所有请求（含登录）都要带 X-API-Key。
+	// Web 前端对应的构建变量是 VITE_API_KEY，两边必须一致，否则连登录都会 401。
 	apiKey := os.Getenv("API_KEY")
 	if apiKey == "" {
-		logger.Warn("API_KEY 未设置，/api 不启用鉴权（仅适合本地开发）")
+		logger.Warn("API_KEY 未设置，/api 不校验 X-API-Key（仅适合本地开发）")
+	} else {
+		logger.Info("已启用 X-API-Key 校验；Web 前端需配置同值的 VITE_API_KEY")
 	}
 	api := r.Group("/api", middleware.APIKey(apiKey))
 	// 登录接口必须公开，否则没法拿到第一个 token。

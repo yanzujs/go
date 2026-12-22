@@ -16,6 +16,7 @@ import type { TableProps } from 'antd'
 import { DeleteOutlined, PlusOutlined } from '@ant-design/icons'
 import dayjs from 'dayjs'
 import { describeError, ordersApi, productsApi } from '../api'
+import { useAuth } from '../auth'
 import type { Order, OrderItem, OrderStatus, Product } from '../types'
 
 interface OrderFormValues {
@@ -33,6 +34,8 @@ const statusMeta: Record<OrderStatus, { color: string; text: string }> = {
 
 export default function OrdersPage() {
   const { message } = App.useApp()
+  const { user } = useAuth()
+  const isAdmin = user?.role === 'admin'
 
   const [rows, setRows] = useState<Order[]>([])
   const [total, setTotal] = useState(0)
@@ -58,7 +61,8 @@ export default function OrdersPage() {
     setLoading(true)
     try {
       const res = await ordersApi.list({
-        user_id: userId ?? undefined,
+        // 普通用户的列表由后端强制限定为本人订单，只有管理员能按 user_id 过滤
+        user_id: isAdmin ? (userId ?? undefined) : undefined,
         limit: pageSize,
         offset: (page - 1) * pageSize,
       })
@@ -69,7 +73,7 @@ export default function OrdersPage() {
     } finally {
       setLoading(false)
     }
-  }, [userId, page, pageSize, message])
+  }, [isAdmin, userId, page, pageSize, message])
 
   useEffect(() => {
     void reload()
@@ -112,7 +116,13 @@ export default function OrdersPage() {
 
     setSaving(true)
     try {
-      const o = await ordersApi.create(values.user_id, values.items, idemKey.current)
+      // 普通用户只能给自己下单（后端也会用 token 身份覆盖），管理员可替指定用户建单
+      const buyerId = isAdmin ? values.user_id : user?.id
+      if (!buyerId) {
+        message.error('登录状态已失效，请重新登录')
+        return
+      }
+      const o = await ordersApi.create(buyerId, values.items, idemKey.current)
       message.success(`下单成功，金额 ${yuan(o.total_cents)}`)
       idemKey.current = crypto.randomUUID() // 下一单用新 key
       setOpen(false)
@@ -214,24 +224,26 @@ export default function OrdersPage() {
   return (
     <>
       <div className="page-toolbar">
-        <div className="toolbar-group">
-          <InputNumber
-            min={1}
-            placeholder="用户 ID"
-            style={{ width: 140 }}
-            value={userIdInput}
-            onChange={(v) => setUserIdInput(v ?? null)}
-          />
-          <Button
-            onClick={() => {
-              setUserId(userIdInput)
-              setPage(1)
-            }}
-          >
-            查询
-          </Button>
-        </div>
-        <div className="toolbar-group">
+        {isAdmin && (
+          <div className="toolbar-group">
+            <InputNumber
+              min={1}
+              placeholder="用户 ID"
+              style={{ width: 140 }}
+              value={userIdInput}
+              onChange={(v) => setUserIdInput(v ?? null)}
+            />
+            <Button
+              onClick={() => {
+                setUserId(userIdInput)
+                setPage(1)
+              }}
+            >
+              查询
+            </Button>
+          </div>
+        )}
+        <div className="toolbar-group" style={isAdmin ? undefined : { marginLeft: 'auto' }}>
           <Button type="primary" icon={<PlusOutlined />} onClick={() => void openCreate()}>
             创建订单
           </Button>
@@ -285,13 +297,21 @@ export default function OrdersPage() {
         destroyOnHidden
       >
         <Form form={form} layout="vertical">
-          <Form.Item
-            name="user_id"
-            label="用户 ID"
-            rules={[{ required: true, message: '请输入用户 ID' }]}
-          >
-            <InputNumber min={1} style={{ width: '100%' }} placeholder="例如：1" />
-          </Form.Item>
+          {isAdmin ? (
+            <Form.Item
+              name="user_id"
+              label="用户 ID"
+              rules={[{ required: true, message: '请输入用户 ID' }]}
+            >
+              <InputNumber min={1} style={{ width: '100%' }} placeholder="例如：1" />
+            </Form.Item>
+          ) : (
+            <Form.Item label="下单用户">
+              <span>
+                {user?.name}（ID：{user?.id}）
+              </span>
+            </Form.Item>
+          )}
 
           <Form.List
             name="items"

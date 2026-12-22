@@ -17,6 +17,10 @@ var ErrConflict = errors.New("数据已被其他人修改")
 // handler 统一映射成 401，前端收到后应该回到登录页。
 var ErrUnauthorized = errors.New("未授权")
 
+// ErrForbidden 表示身份有效，但没有权限访问该资源或执行该操作。
+// handler 统一映射成 403。
+var ErrForbidden = errors.New("无权限执行此操作")
+
 // ValidationError 表示调用方输入不合法，handler 统一映射成 400，并带上出错的字段名。
 type ValidationError struct {
 	Field string
@@ -61,4 +65,19 @@ func (e *UnauthorizedError) Unwrap() error { return ErrUnauthorized }
 // Unauthorized 是包内构造 401 错误的快捷函数。
 func Unauthorized(msg string) error {
 	return &UnauthorizedError{Msg: msg}
+}
+
+// ForbiddenError 让 403 能带一句给用户看的提示（比如"无权访问该订单"），
+// 同时仍能被 errors.Is 识别成 ErrForbidden。
+type ForbiddenError struct {
+	Msg string
+}
+
+func (e *ForbiddenError) Error() string { return e.Msg }
+
+func (e *ForbiddenError) Unwrap() error { return ErrForbidden }
+
+// Forbidden 是包内构造 403 错误的快捷函数。
+func Forbidden(msg string) error {
+	return &ForbiddenError{Msg: msg}
 }

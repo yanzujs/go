@@ -6,8 +6,12 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"gindemo/internal/middleware"
+	"gindemo/internal/platform/apperr"
 	"gindemo/internal/platform/httpx"
+	"gindemo/internal/platform/token"
 	"gindemo/internal/product"
+	"gindemo/internal/user"
 )
 
 type Handler struct {
@@ -26,15 +30,56 @@ func (h *Handler) Register(g *gin.RouterGroup) {
 	g.POST("/orders/:id/cancel", h.cancel)
 }
 
+// requireOrderClaims 取 RequireAuth 放进 gin.Context 的登录身份。
+// 订单路由必须挂在 RequireAuth 后面；这里仍兜底 401，避免分组挂错时变成匿名可访问。
+func requireOrderClaims(c *gin.Context) (*token.Claims, bool) {
+	claims, ok := middleware.CurrentUser(c)
+	if !ok || claims.UserID < 1 {
+		httpx.RespondError(c, apperr.Unauthorized("未登录或登录已过期"))
+		return nil, false
+	}
+	return claims, true
+}
+
+// canAccessOrder：管理员可以处理所有订单，普通用户只能操作自己的订单。
+func canAccessOrder(claims *token.Claims, userID int64) bool {
+	return claims.Role == user.RoleAdmin || claims.UserID == userID
+}
+
+// loadAccessibleOrder 读取订单并校验归属：不存在返回 404，越权返回 403。
+func (h *Handler) loadAccessibleOrder(c *gin.Context, claims *token.Claims, id int64) (*Order, bool) {
+	o, err := h.svc.Get(c.Request.Context(), id)
+	if err != nil {
+		httpx.RespondError(c, err)
+		return nil, false
+	}
+	if !canAccessOrder(claims, o.UserID) {
+		httpx.RespondError(c, apperr.Forbidden("无权访问该订单"))
+		return nil, false
+	}
+	return o, true
+}
+
 // CreateInput 的幂等键来自请求头 Idempotency-Key（行业惯例，Stripe 也用它），
 // 不放 body：body 描述"买什么"，头描述"这是哪一次请求"。
 func (h *Handler) create(c *gin.Context) {
+	claims, ok := requireOrderClaims(c)
+	if !ok {
+		return
+	}
+
 	var in CreateInput
 	if err := c.ShouldBindJSON(&in); err != nil {
 		httpx.RespondError(c, invalid("body", "请求体不是合法 JSON"))
 		return
 	}
 	in.IdempotencyKey = c.GetHeader("Idempotency-Key")
+
+	// 普通用户只能给自己下单：user_id 一律取 token 里的身份，
+	// 不信任请求体里伪造的 user_id。管理员可以替指定用户建单。
+	if claims.Role != user.RoleAdmin {
+		in.UserID = claims.UserID
+	}
 
 	res, err := h.svc.Create(c.Request.Context(), in)
 	if err != nil {
@@ -52,9 +97,17 @@ func (h *Handler) create(c *gin.Context) {
 }
 
 func (h *Handler) pay(c *gin.Context) {
+	claims, ok := requireOrderClaims(c)
+	if !ok {
+		return
+	}
+
 	id, err := httpx.ParseID(c)
 	if err != nil {
 		httpx.RespondError(c, err)
+		return
+	}
+	if _, ok := h.loadAccessibleOrder(c, claims, id); !ok {
 		return
 	}
 
@@ -67,9 +120,17 @@ func (h *Handler) pay(c *gin.Context) {
 }
 
 func (h *Handler) cancel(c *gin.Context) {
+	claims, ok := requireOrderClaims(c)
+	if !ok {
+		return
+	}
+
 	id, err := httpx.ParseID(c)
 	if err != nil {
 		httpx.RespondError(c, err)
+		return
+	}
+	if _, ok := h.loadAccessibleOrder(c, claims, id); !ok {
 		return
 	}
 
@@ -82,6 +143,11 @@ func (h *Handler) cancel(c *gin.Context) {
 }
 
 func (h *Handler) list(c *gin.Context) {
+	claims, ok := requireOrderClaims(c)
+	if !ok {
+		return
+	}
+
 	f := ListFilter{}
 	f.SortBy = c.Query("sort")
 	f.Order = c.Query("order")
@@ -103,6 +169,12 @@ func (h *Handler) list(c *gin.Context) {
 	}
 	f.UserID, f.Limit, f.Offset = int64(userID), limit, offset
 
+	// 普通用户只能看自己的订单：忽略外部传的 user_id 过滤条件，强制改成自己的 ID。
+	// 管理员不受限，user_id 留空表示查看全部。
+	if claims.Role != user.RoleAdmin {
+		f.UserID = claims.UserID
+	}
+
 	page, err := h.svc.List(c.Request.Context(), f)
 	if err != nil {
 		httpx.RespondError(c, err)
@@ -112,15 +184,19 @@ func (h *Handler) list(c *gin.Context) {
 }
 
 func (h *Handler) get(c *gin.Context) {
+	claims, ok := requireOrderClaims(c)
+	if !ok {
+		return
+	}
+
 	id, err := httpx.ParseID(c)
 	if err != nil {
 		httpx.RespondError(c, err)
 		return
 	}
 
-	o, err := h.svc.Get(c.Request.Context(), id)
-	if err != nil {
-		respondError(c, err)
+	o, ok := h.loadAccessibleOrder(c, claims, id)
+	if !ok {
 		return
 	}
 	c.JSON(http.StatusOK, o)
