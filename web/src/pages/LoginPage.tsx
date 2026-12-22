@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react'
-import { App, Button, Card, Form, Input, Typography } from 'antd'
+import { App, Button, Form, Input } from 'antd'
 import { LockOutlined, UserOutlined } from '@ant-design/icons'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { authApi, describeError } from '../api'
 import { useAuth } from '../auth'
 import { takeAuthNotice } from '../session'
+import { BrandMark, ThemeToggle } from '../ui'
 
 interface FormValues {
   username: string
@@ -41,19 +42,19 @@ export default function LoginPage() {
   }
 
   return (
-    <div
-      style={{
-        minHeight: '100vh',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        background: '#f5f5f5',
-      }}
-    >
-      <Card style={{ width: 360 }}>
-        <Typography.Title level={4} style={{ textAlign: 'center', marginTop: 0 }}>
-          gin-demo 后台
-        </Typography.Title>
+    <div className="login-screen">
+      <div className="login-top">
+        <ThemeToggle />
+      </div>
+
+      <div className="login-card">
+        <div className="login-brand">
+          <BrandMark />
+          <span>gin-demo 后台</span>
+        </div>
+
+        <h1>欢迎回来</h1>
+        <p className="login-sub">登录后管理用户、商品与订单。</p>
 
         <Form<FormValues> layout="vertical" requiredMark={false} onFinish={submit}>
           <Form.Item
@@ -61,7 +62,7 @@ export default function LoginPage() {
             label="用户名"
             rules={[{ required: true, message: '请输入用户名' }]}
           >
-            <Input prefix={<UserOutlined />} autoComplete="username" placeholder="admin" />
+            <Input size="large" prefix={<UserOutlined />} autoComplete="username" placeholder="admin" />
           </Form.Item>
 
           <Form.Item
@@ -70,17 +71,18 @@ export default function LoginPage() {
             rules={[{ required: true, message: '请输入密码' }]}
           >
             <Input.Password
+              size="large"
               prefix={<LockOutlined />}
               autoComplete="current-password"
               placeholder="密码"
             />
           </Form.Item>
 
-          <Button type="primary" htmlType="submit" block loading={loading}>
+          <Button type="primary" htmlType="submit" size="large" block loading={loading}>
             登录
           </Button>
         </Form>
-      </Card>
+      </div>
     </div>
   )
 }

@@ -7,14 +7,18 @@ import 'antd/dist/reset.css'
 import './index.css'
 import AppLayout from './App'
 import { AuthProvider, RequireAdmin, RequireAuth } from './auth'
+import { ThemeProvider, useTheme } from './theme'
 import LoginPage from './pages/LoginPage'
 import UsersPage from './pages/UsersPage'
 import ProductsPage from './pages/ProductsPage'
 import OrdersPage from './pages/OrdersPage'
 
-createRoot(document.getElementById('root')!).render(
-  <StrictMode>
-    <ConfigProvider locale={zhCN}>
+// 主题色板要通过 ConfigProvider 传给 antd，所以拆一层组件在 ThemeProvider 内部读 mode。
+function ThemedRoot() {
+  const { config } = useTheme()
+
+  return (
+    <ConfigProvider locale={zhCN} theme={config}>
       <AntdApp>
         <BrowserRouter>
           <AuthProvider>
@@ -45,5 +49,13 @@ createRoot(document.getElementById('root')!).render(
         </BrowserRouter>
       </AntdApp>
     </ConfigProvider>
+  )
+}
+
+createRoot(document.getElementById('root')!).render(
+  <StrictMode>
+    <ThemeProvider>
+      <ThemedRoot />
+    </ThemeProvider>
   </StrictMode>,
 )

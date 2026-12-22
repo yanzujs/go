@@ -210,22 +210,26 @@ export default function ProductsPage() {
 
   return (
     <>
-      <Space style={{ marginBottom: 16 }}>
-        <Input.Search
-          allowClear
-          placeholder="按名称搜索"
-          style={{ width: 240 }}
-          onSearch={(v) => {
-            setKeyword(v)
-            setPage(1)
-          }}
-        />
+      <div className="page-toolbar">
+        <div className="toolbar-group">
+          <Input.Search
+            allowClear
+            placeholder="按名称搜索"
+            style={{ width: 240 }}
+            onSearch={(v) => {
+              setKeyword(v)
+              setPage(1)
+            }}
+          />
+        </div>
         {isAdmin && (
-          <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>
-            新建商品
-          </Button>
+          <div className="toolbar-group">
+            <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>
+              新建商品
+            </Button>
+          </div>
         )}
-      </Space>
+      </div>
 
       <Table<Product>
         rowKey="id"

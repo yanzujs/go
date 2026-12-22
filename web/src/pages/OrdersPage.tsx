@@ -213,26 +213,30 @@ export default function OrdersPage() {
 
   return (
     <>
-      <Space style={{ marginBottom: 16 }}>
-        <InputNumber
-          min={1}
-          placeholder="用户 ID"
-          style={{ width: 140 }}
-          value={userIdInput}
-          onChange={(v) => setUserIdInput(v ?? null)}
-        />
-        <Button
-          onClick={() => {
-            setUserId(userIdInput)
-            setPage(1)
-          }}
-        >
-          查询
-        </Button>
-        <Button type="primary" icon={<PlusOutlined />} onClick={() => void openCreate()}>
-          创建订单
-        </Button>
-      </Space>
+      <div className="page-toolbar">
+        <div className="toolbar-group">
+          <InputNumber
+            min={1}
+            placeholder="用户 ID"
+            style={{ width: 140 }}
+            value={userIdInput}
+            onChange={(v) => setUserIdInput(v ?? null)}
+          />
+          <Button
+            onClick={() => {
+              setUserId(userIdInput)
+              setPage(1)
+            }}
+          >
+            查询
+          </Button>
+        </div>
+        <div className="toolbar-group">
+          <Button type="primary" icon={<PlusOutlined />} onClick={() => void openCreate()}>
+            创建订单
+          </Button>
+        </div>
+      </div>
 
       <Table<Order>
         rowKey="id"

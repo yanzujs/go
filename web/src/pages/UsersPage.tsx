@@ -148,20 +148,24 @@ export default function UsersPage() {
 
   return (
     <>
-      <Space style={{ marginBottom: 16 }}>
-        <Input.Search
-          allowClear
-          placeholder="按姓名搜索"
-          style={{ width: 240 }}
-          onSearch={(v) => {
-            setKeyword(v)
-            setPage(1)
-          }}
-        />
-        <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>
-          新建用户
-        </Button>
-      </Space>
+      <div className="page-toolbar">
+        <div className="toolbar-group">
+          <Input.Search
+            allowClear
+            placeholder="按姓名搜索"
+            style={{ width: 240 }}
+            onSearch={(v) => {
+              setKeyword(v)
+              setPage(1)
+            }}
+          />
+        </div>
+        <div className="toolbar-group">
+          <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>
+            新建用户
+          </Button>
+        </div>
+      </div>
 
       <Table<User>
         rowKey="id"

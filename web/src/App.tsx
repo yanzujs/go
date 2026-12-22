@@ -1,40 +1,38 @@
-import { Button, Layout, Menu, Space, Typography } from 'antd'
 import {
   LogoutOutlined,
   ProfileOutlined,
   ShoppingOutlined,
   UserOutlined,
 } from '@ant-design/icons'
-import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom'
+import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { useAuth } from './auth'
-
-const { Sider, Header, Content } = Layout
+import { BrandMark, ThemeToggle } from './ui'
 
 const menuItems = [
   {
     key: '/users',
     icon: <UserOutlined />,
-    label: <Link to="/users">用户</Link>,
+    label: '用户管理',
     adminOnly: true,
   },
   {
     key: '/products',
     icon: <ShoppingOutlined />,
-    label: <Link to="/products">商品</Link>,
+    label: '商品管理',
     adminOnly: false,
   },
   {
     key: '/orders',
     icon: <ProfileOutlined />,
-    label: <Link to="/orders">订单</Link>,
+    label: '订单管理',
     adminOnly: false,
   },
 ]
 
-const titles: Record<string, string> = {
-  '/users': '用户管理',
-  '/products': '商品管理',
-  '/orders': '订单管理',
+const pageMeta: Record<string, { title: string; desc: string }> = {
+  '/users': { title: '用户管理', desc: '查看、创建与维护系统账号与角色权限。' },
+  '/products': { title: '商品管理', desc: '维护商品信息、价格、库存与上下架状态。' },
+  '/orders': { title: '订单管理', desc: '查看订单、处理支付与取消，跟踪商品明细。' },
 }
 
 export default function AppLayout() {
@@ -44,6 +42,8 @@ export default function AppLayout() {
   const navigate = useNavigate()
   const isAdmin = user?.role === 'admin'
   const visibleMenuItems = menuItems.filter((item) => isAdmin || !item.adminOnly)
+  const meta = pageMeta[selected] ?? { title: '', desc: '' }
+  const initial = user?.name?.trim().charAt(0).toUpperCase() || 'U'
 
   const logout = () => {
     signOut()
@@ -51,50 +51,73 @@ export default function AppLayout() {
   }
 
   return (
-    <Layout style={{ minHeight: '100vh' }}>
-      <Sider theme="light" width={200}>
-        <div
-          style={{
-            height: 56,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            fontWeight: 600,
-          }}
-        >
-          gin-demo 后台
-        </div>
-        <Menu mode="inline" items={visibleMenuItems} selectedKeys={[selected]} />
-      </Sider>
-
-      <Layout>
-        <Header
-          style={{
-            background: '#fff',
-            paddingInline: 24,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-          }}
-        >
-          <Typography.Text strong>{titles[selected] ?? ''}</Typography.Text>
-          <Space>
-            <Typography.Text type="secondary">
-              {user?.name}
-              {user?.username ? `（${user.username}）` : ''} ·{' '}
-              {isAdmin ? '管理员' : '普通用户'}
-            </Typography.Text>
-            <Button size="small" icon={<LogoutOutlined />} onClick={logout}>
-              退出登录
-            </Button>
-          </Space>
-        </Header>
-        <Content style={{ margin: 16 }}>
-          <div style={{ background: '#fff', padding: 16, borderRadius: 8, minHeight: '100%' }}>
-            <Outlet />
+    <div className="app-shell">
+      <aside className="app-side">
+        <div className="brand">
+          <BrandMark />
+          <div className="brand-text">
+            gin-demo
+            <small>ADMIN CONSOLE</small>
           </div>
-        </Content>
-      </Layout>
-    </Layout>
+        </div>
+
+        <div className="nav-label">工作台</div>
+        <nav className="nav">
+          {visibleMenuItems.map((item) => (
+            <NavLink
+              key={item.key}
+              to={item.key}
+              className={({ isActive }) => `nav-item${isActive ? ' active' : ''}`}
+            >
+              {item.icon}
+              <span>{item.label}</span>
+            </NavLink>
+          ))}
+        </nav>
+
+        <div className="side-foot">
+          <span className="side-avatar">{initial}</span>
+          <div className="side-user">
+            {user?.name}
+            <small>{isAdmin ? '超级管理员' : '普通用户'}</small>
+          </div>
+          <button type="button" className="side-logout" onClick={logout} title="退出登录" aria-label="退出登录">
+            <LogoutOutlined />
+          </button>
+        </div>
+      </aside>
+
+      <div className="app-main">
+        <header className="app-top">
+          <div className="crumb">
+            工作台 <span className="crumb-sep">/</span> <b>{meta.title}</b>
+          </div>
+          <div className="top-right">
+            <ThemeToggle />
+            <span className="top-user">
+              <span className="top-dot">{initial}</span>
+              {user?.name}
+              {user?.username ? `（${user.username}）` : ''} · {isAdmin ? '管理员' : '普通用户'}
+            </span>
+            <button type="button" className="top-btn" onClick={logout}>
+              <LogoutOutlined />
+              退出
+            </button>
+          </div>
+        </header>
+
+        <main className="app-content">
+          <div className="page-head">
+            <div>
+              <h1>{meta.title}</h1>
+              <p>{meta.desc}</p>
+            </div>
+          </div>
+          <section className="page-panel">
+            <Outlet />
+          </section>
+        </main>
+      </div>
+    </div>
   )
 }
