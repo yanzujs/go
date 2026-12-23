@@ -1,5 +1,5 @@
 import { clearSession, getToken, saveAuthNotice } from './session'
-import type { LoginResult, Order, Page, Product, ProductStatus, User } from './types'
+import type { Category, LoginResult, Order, Page, Product, ProductStatus, User } from './types'
 
 export interface ListParams {
   q?: string
@@ -7,6 +7,7 @@ export interface ListParams {
   order?: 'asc' | 'desc'
   limit?: number
   offset?: number
+  category_id?: number
 }
 
 export interface ProductPatch {
@@ -14,6 +15,7 @@ export interface ProductPatch {
   price_cents?: number
   stock?: number
   status?: ProductStatus
+  category_id?: number
   version: number
 }
 
@@ -131,10 +133,10 @@ export const usersApi = {
 
 export const productsApi = {
   list: (p: ListParams) => request<Page<Product>>(`/api/products${buildQuery({ ...p })}`),
-  create: (name: string, priceCents: number, stock: number) =>
+  create: (name: string, priceCents: number, stock: number, categoryId?: number) =>
     request<Product>('/api/products', {
       method: 'POST',
-      body: JSON.stringify({ name, price_cents: priceCents, stock }),
+      body: JSON.stringify({ name, price_cents: priceCents, stock, category_id: categoryId ?? 0 }),
     }),
   update: (id: number, patch: ProductPatch) =>
     request<Product>(`/api/products/${id}`, {
@@ -143,6 +145,20 @@ export const productsApi = {
     }),
   remove: (id: number) =>
     request<{ deleted: number }>(`/api/products/${id}`, { method: 'DELETE' }),
+}
+
+export const categoriesApi = {
+  list: (p: ListParams) => request<Page<Category>>(`/api/categories${buildQuery({ ...p })}`),
+  get: (id: number) => request<Category>(`/api/categories/${id}`),
+  create: (name: string) =>
+    request<Category>('/api/categories', { method: 'POST', body: JSON.stringify({ name }) }),
+  update: (id: number, name: string, version: number) =>
+    request<Category>(`/api/categories/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ name, version }),
+    }),
+  remove: (id: number) =>
+    request<{ deleted: number }>(`/api/categories/${id}`, { method: 'DELETE' }),
 }
 
 export const ordersApi = {

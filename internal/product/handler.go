@@ -31,11 +31,10 @@ func (h *Handler) RegisterAdmin(g *gin.RouterGroup) {
 }
 
 func (h *Handler) list(c *gin.Context) {
-	f := ListFilter{
-		Query:  c.Query("q"),
-		SortBy: c.Query("sort"),
-		Order:  c.Query("order"),
-	}
+	f := ListFilter{}
+	f.Query = c.Query("q")
+	f.SortBy = c.Query("sort")
+	f.Order = c.Query("order")
 
 	limit, err := httpx.QueryInt(c, "limit")
 	if err != nil {
@@ -49,6 +48,13 @@ func (h *Handler) list(c *gin.Context) {
 	}
 	f.Limit, f.Offset = limit, offset
 
+	categoryID, err := httpx.QueryInt(c, "category_id")
+	if err != nil {
+		httpx.RespondError(c, err)
+		return
+	}
+	f.CategoryID = int64(categoryID)
+
 	page, err := h.svc.List(c.Request.Context(), f)
 	if err != nil {
 		httpx.RespondError(c, err)
@@ -61,6 +67,7 @@ type createRequest struct {
 	Name       string `json:"name"`
 	PriceCents int64  `json:"price_cents"`
 	Stock      int    `json:"stock"`
+	CategoryID *int64 `json:"category_id"`
 }
 
 func (h *Handler) create(c *gin.Context) {
@@ -70,7 +77,7 @@ func (h *Handler) create(c *gin.Context) {
 		return
 	}
 
-	p, err := h.svc.Create(c.Request.Context(), req.Name, req.PriceCents, req.Stock)
+	p, err := h.svc.Create(c.Request.Context(), req.Name, req.PriceCents, req.Stock, req.CategoryID)
 	if err != nil {
 		httpx.RespondError(c, err)
 		return
@@ -84,6 +91,7 @@ type updateRequest struct {
 	PriceCents *int64  `json:"price_cents"`
 	Stock      *int    `json:"stock"`
 	Status     *string `json:"status"`
+	CategoryID *int64  `json:"category_id"`
 	Version    *int64  `json:"version"`
 }
 
@@ -109,6 +117,7 @@ func (h *Handler) update(c *gin.Context) {
 		PriceCents: req.PriceCents,
 		Stock:      req.Stock,
 		Status:     req.Status,
+		CategoryID: req.CategoryID,
 		Version:    *req.Version,
 	}
 

@@ -15,15 +15,16 @@ import {
 import type { TableProps } from 'antd'
 import { PlusOutlined } from '@ant-design/icons'
 import dayjs from 'dayjs'
-import { ApiError, describeError, productsApi } from '../api'
+import { ApiError, categoriesApi, describeError, productsApi } from '../api'
 import { useAuth } from '../auth'
-import type { Product, ProductStatus } from '../types'
+import type { Category, Product, ProductStatus } from '../types'
 
 interface FormValues {
   name: string
   price: number
   stock: number
   status: ProductStatus
+  category_id?: number
 }
 
 const yuan = (cents: number) => `¥${(cents / 100).toFixed(2)}`
@@ -40,6 +41,8 @@ export default function ProductsPage() {
   const [pageSize, setPageSize] = useState(10)
   const [keyword, setKeyword] = useState('')
   const [sort, setSort] = useState<{ by?: string; order?: 'asc' | 'desc' }>({})
+  const [categoryFilter, setCategoryFilter] = useState<number | undefined>(undefined)
+  const [categories, setCategories] = useState<Category[]>([])
 
   const [editing, setEditing] = useState<Product | null>(null)
   const [open, setOpen] = useState(false)
@@ -53,6 +56,7 @@ export default function ProductsPage() {
         q: keyword || undefined,
         sort: sort.by,
         order: sort.order,
+        category_id: categoryFilter,
         limit: pageSize,
         offset: (page - 1) * pageSize,
       })
@@ -63,11 +67,22 @@ export default function ProductsPage() {
     } finally {
       setLoading(false)
     }
-  }, [keyword, sort, page, pageSize, message])
+  }, [keyword, sort, categoryFilter, page, pageSize, message])
 
   useEffect(() => {
     void reload()
   }, [reload])
+
+  // 分类下拉/表格展示用完整分类列表（最多 100 个）
+  useEffect(() => {
+    categoriesApi
+      .list({ limit: 100, sort: 'id', order: 'asc' })
+      .then((res) => setCategories(res.data))
+      .catch((e) => message.error(describeError(e)))
+  }, [message])
+
+  const categoryName = (id: number | null | undefined) =>
+    id == null ? '未分类' : (categories.find((c) => c.id === id)?.name ?? `#${id}`)
 
   const onTableChange: TableProps<Product>['onChange'] = (pag, _filters, sorter) => {
     const s = Array.isArray(sorter) ? sorter[0] : sorter
@@ -90,6 +105,7 @@ export default function ProductsPage() {
       price: p.price_cents / 100,
       stock: p.stock,
       status: p.status,
+      category_id: p.category_id ?? undefined,
     })
     setOpen(true)
   }
@@ -114,17 +130,19 @@ export default function ProductsPage() {
     setSaving(true)
     try {
       const priceCents = Math.round(values.price * 100)
+      const categoryId = values.category_id ?? 0
       if (editing) {
         await productsApi.update(editing.id, {
           name: values.name,
           price_cents: priceCents,
           stock: values.stock,
           status: values.status,
+          category_id: categoryId,
           version: editing.version,
         })
         message.success('已更新')
       } else {
-        await productsApi.create(values.name, priceCents, values.stock)
+        await productsApi.create(values.name, priceCents, values.stock, categoryId)
         message.success('已创建')
       }
       setOpen(false)
@@ -161,6 +179,13 @@ export default function ProductsPage() {
   const columns: TableProps<Product>['columns'] = [
     { title: 'ID', dataIndex: 'id', width: 80, sorter: true },
     { title: '名称', dataIndex: 'name', sorter: true },
+    {
+      title: '分类',
+      dataIndex: 'category_id',
+      width: 120,
+      render: (v: number | null) =>
+        v == null ? <Tag>未分类</Tag> : <Tag color="blue">{categoryName(v)}</Tag>,
+    },
     {
       title: '价格',
       dataIndex: 'price_cents',
@@ -221,6 +246,17 @@ export default function ProductsPage() {
               setPage(1)
             }}
           />
+          <Select
+            allowClear
+            placeholder="按分类筛选"
+            style={{ width: 170 }}
+            value={categoryFilter}
+            onChange={(v: number | undefined) => {
+              setCategoryFilter(v ?? undefined)
+              setPage(1)
+            }}
+            options={categories.map((c) => ({ value: c.id, label: c.name }))}
+          />
         </div>
         {isAdmin && (
           <div className="toolbar-group">
@@ -273,6 +309,14 @@ export default function ProductsPage() {
             rules={[{ required: true, message: '请输入价格' }]}
           >
             <InputNumber min={0.01} step={1} precision={2} style={{ width: '100%' }} />
+          </Form.Item>
+
+          <Form.Item name="category_id" label="分类">
+            <Select
+              allowClear
+              placeholder="未分类"
+              options={categories.map((c) => ({ value: c.id, label: c.name }))}
+            />
           </Form.Item>
 
           <Form.Item

@@ -12,29 +12,42 @@ import (
 const countProducts = `-- name: CountProducts :one
 SELECT COUNT(*) FROM products
 WHERE name ILIKE $1::text ESCAPE '\'
+	AND ($2::bigint = 0 OR category_id = $2::bigint)
 `
 
-func (q *Queries) CountProducts(ctx context.Context, pattern string) (int64, error) {
-	row := q.db.QueryRow(ctx, countProducts, pattern)
+type CountProductsParams struct {
+	Pattern    string
+	CategoryID int64
+}
+
+func (q *Queries) CountProducts(ctx context.Context, arg CountProductsParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countProducts, arg.Pattern, arg.CategoryID)
 	var count int64
 	err := row.Scan(&count)
 	return count, err
 }
 
 const createProduct = `-- name: CreateProduct :one
-INSERT INTO products (name, price_cents, stock)
-VALUES ($1::text, $2::bigint, $3::integer)
-RETURNING id, name, price_cents, stock, status, version, created_at, updated_at
+INSERT INTO products (name, price_cents, stock, category_id)
+VALUES ($1::text, $2::bigint, $3::integer,
+	$4::bigint)
+RETURNING id, name, price_cents, stock, status, version, created_at, updated_at, category_id
 `
 
 type CreateProductParams struct {
 	Name       string
 	PriceCents int64
 	Stock      int
+	CategoryID *int64
 }
 
 func (q *Queries) CreateProduct(ctx context.Context, arg CreateProductParams) (Product, error) {
-	row := q.db.QueryRow(ctx, createProduct, arg.Name, arg.PriceCents, arg.Stock)
+	row := q.db.QueryRow(ctx, createProduct,
+		arg.Name,
+		arg.PriceCents,
+		arg.Stock,
+		arg.CategoryID,
+	)
 	var i Product
 	err := row.Scan(
 		&i.ID,
@@ -45,6 +58,7 @@ func (q *Queries) CreateProduct(ctx context.Context, arg CreateProductParams) (P
 		&i.Version,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.CategoryID,
 	)
 	return i, err
 }
@@ -53,7 +67,7 @@ const decreaseStock = `-- name: DecreaseStock :one
 UPDATE products
 SET stock = stock - $1::integer, version = version + 1, updated_at = now()
 WHERE id = $2 AND status = 'on_sale' AND stock >= $1::integer
-RETURNING id, name, price_cents, stock, status, version, created_at, updated_at
+RETURNING id, name, price_cents, stock, status, version, created_at, updated_at, category_id
 `
 
 type DecreaseStockParams struct {
@@ -73,6 +87,7 @@ func (q *Queries) DecreaseStock(ctx context.Context, arg DecreaseStockParams) (P
 		&i.Version,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.CategoryID,
 	)
 	return i, err
 }
@@ -91,7 +106,7 @@ func (q *Queries) DeleteProduct(ctx context.Context, id int64) (int64, error) {
 }
 
 const getProduct = `-- name: GetProduct :one
-SELECT id, name, price_cents, stock, status, version, created_at, updated_at FROM products
+SELECT id, name, price_cents, stock, status, version, created_at, updated_at, category_id FROM products
 WHERE id = $1
 `
 
@@ -107,6 +122,7 @@ func (q *Queries) GetProduct(ctx context.Context, id int64) (Product, error) {
 		&i.Version,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.CategoryID,
 	)
 	return i, err
 }
@@ -161,38 +177,41 @@ func (q *Queries) IncreaseStock(ctx context.Context, arg IncreaseStockParams) (i
 }
 
 const listProducts = `-- name: ListProducts :many
-SELECT id, name, price_cents, stock, status, version, created_at, updated_at FROM products
+SELECT id, name, price_cents, stock, status, version, created_at, updated_at, category_id FROM products
 WHERE name ILIKE $1::text ESCAPE '\'
+	AND ($2::bigint = 0 OR category_id = $2::bigint)
 ORDER BY
-	CASE WHEN $2::text = 'id' AND $3::text = 'asc' THEN id END ASC,
-	CASE WHEN $2::text = 'id' AND $3::text = 'desc' THEN id END DESC,
-	CASE WHEN $2::text = 'name' AND $3::text = 'asc' THEN name END ASC,
-	CASE WHEN $2::text = 'name' AND $3::text = 'desc' THEN name END DESC,
-	CASE WHEN $2::text = 'price_cents' AND $3::text = 'asc' THEN price_cents END ASC,
-	CASE WHEN $2::text = 'price_cents' AND $3::text = 'desc' THEN price_cents END DESC,
-	CASE WHEN $2::text = 'stock' AND $3::text = 'asc' THEN stock END ASC,
-	CASE WHEN $2::text = 'stock' AND $3::text = 'desc' THEN stock END DESC,
-	CASE WHEN $2::text = 'status' AND $3::text = 'asc' THEN status END ASC,
-	CASE WHEN $2::text = 'status' AND $3::text = 'desc' THEN status END DESC,
-	CASE WHEN $2::text = 'created_at' AND $3::text = 'asc' THEN created_at END ASC,
-	CASE WHEN $2::text = 'created_at' AND $3::text = 'desc' THEN created_at END DESC,
-	CASE WHEN $2::text = 'updated_at' AND $3::text = 'asc' THEN updated_at END ASC,
-	CASE WHEN $2::text = 'updated_at' AND $3::text = 'desc' THEN updated_at END DESC,
+	CASE WHEN $3::text = 'id' AND $4::text = 'asc' THEN id END ASC,
+	CASE WHEN $3::text = 'id' AND $4::text = 'desc' THEN id END DESC,
+	CASE WHEN $3::text = 'name' AND $4::text = 'asc' THEN name END ASC,
+	CASE WHEN $3::text = 'name' AND $4::text = 'desc' THEN name END DESC,
+	CASE WHEN $3::text = 'price_cents' AND $4::text = 'asc' THEN price_cents END ASC,
+	CASE WHEN $3::text = 'price_cents' AND $4::text = 'desc' THEN price_cents END DESC,
+	CASE WHEN $3::text = 'stock' AND $4::text = 'asc' THEN stock END ASC,
+	CASE WHEN $3::text = 'stock' AND $4::text = 'desc' THEN stock END DESC,
+	CASE WHEN $3::text = 'status' AND $4::text = 'asc' THEN status END ASC,
+	CASE WHEN $3::text = 'status' AND $4::text = 'desc' THEN status END DESC,
+	CASE WHEN $3::text = 'created_at' AND $4::text = 'asc' THEN created_at END ASC,
+	CASE WHEN $3::text = 'created_at' AND $4::text = 'desc' THEN created_at END DESC,
+	CASE WHEN $3::text = 'updated_at' AND $4::text = 'asc' THEN updated_at END ASC,
+	CASE WHEN $3::text = 'updated_at' AND $4::text = 'desc' THEN updated_at END DESC,
 	id ASC
-LIMIT $5::bigint OFFSET $4::bigint
+LIMIT $6::bigint OFFSET $5::bigint
 `
 
 type ListProductsParams struct {
-	Pattern string
-	SortBy  string
-	SortDir string
-	Offset  int64
-	Limit   int64
+	Pattern    string
+	CategoryID int64
+	SortBy     string
+	SortDir    string
+	Offset     int64
+	Limit      int64
 }
 
 func (q *Queries) ListProducts(ctx context.Context, arg ListProductsParams) ([]Product, error) {
 	rows, err := q.db.Query(ctx, listProducts,
 		arg.Pattern,
+		arg.CategoryID,
 		arg.SortBy,
 		arg.SortDir,
 		arg.Offset,
@@ -214,6 +233,7 @@ func (q *Queries) ListProducts(ctx context.Context, arg ListProductsParams) ([]P
 			&i.Version,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.CategoryID,
 		); err != nil {
 			return nil, err
 		}
@@ -231,10 +251,15 @@ UPDATE products SET
 	price_cents = COALESCE($2::bigint, price_cents),
 	stock       = COALESCE($3::integer, stock),
 	status      = COALESCE($4::text, status),
+	category_id = CASE
+		WHEN $5::bigint > 0 THEN $5::bigint
+		WHEN $5::bigint = 0 THEN NULL
+		ELSE category_id
+	END,
 	version     = version + 1,
 	updated_at  = now()
-WHERE id = $5 AND version = $6
-RETURNING id, name, price_cents, stock, status, version, created_at, updated_at
+WHERE id = $6 AND version = $7
+RETURNING id, name, price_cents, stock, status, version, created_at, updated_at, category_id
 `
 
 type UpdateProductParams struct {
@@ -242,6 +267,7 @@ type UpdateProductParams struct {
 	PriceCents *int64
 	Stock      *int32
 	Status     *string
+	CategoryID int64
 	ID         int64
 	Version    int64
 }
@@ -252,6 +278,7 @@ func (q *Queries) UpdateProduct(ctx context.Context, arg UpdateProductParams) (P
 		arg.PriceCents,
 		arg.Stock,
 		arg.Status,
+		arg.CategoryID,
 		arg.ID,
 		arg.Version,
 	)
@@ -265,6 +292,7 @@ func (q *Queries) UpdateProduct(ctx context.Context, arg UpdateProductParams) (P
 		&i.Version,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.CategoryID,
 	)
 	return i, err
 }

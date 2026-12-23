@@ -28,11 +28,13 @@ func NewRepo(q db.Querier) *Repo {
 
 // UpdateInput 用指针表达"这个字段没传"。
 // nil 会以 SQL NULL 传给 COALESCE，等于保留原值。
+// CategoryID 特殊：nil = 保留；0 = 清空为未分类；正数 = 归到该分类。
 type UpdateInput struct {
 	Name       *string
 	PriceCents *int64
 	Stock      *int
 	Status     *string
+	CategoryID *int64
 	Version    int64
 }
 
@@ -43,6 +45,7 @@ func productFromRow(p productdb.Product) *Product {
 		PriceCents: p.PriceCents,
 		Stock:      p.Stock,
 		Status:     p.Status,
+		CategoryID: p.CategoryID,
 		Version:    p.Version,
 		CreatedAt:  p.CreatedAt,
 		UpdatedAt:  p.UpdatedAt,
@@ -60,7 +63,10 @@ func productsFromRows(rows []productdb.Product) []Product {
 func (r *Repo) List(ctx context.Context, f ListFilter) ([]Product, int, error) {
 	pattern := sqlutil.LikePattern(f.Query)
 
-	total, err := r.q.CountProducts(ctx, pattern)
+	total, err := r.q.CountProducts(ctx, productdb.CountProductsParams{
+		Pattern:    pattern,
+		CategoryID: f.CategoryID,
+	})
 	if err != nil {
 		return nil, 0, fmt.Errorf("统计商品总数: %w", err)
 	}
@@ -73,11 +79,12 @@ func (r *Repo) List(ctx context.Context, f ListFilter) ([]Product, int, error) {
 		sortDir = "asc"
 	}
 	rows, err := r.q.ListProducts(ctx, productdb.ListProductsParams{
-		Pattern: pattern,
-		SortBy:  sortBy,
-		SortDir: sortDir,
-		Limit:   int64(f.Limit),
-		Offset:  int64(f.Offset),
+		Pattern:    pattern,
+		CategoryID: f.CategoryID,
+		SortBy:     sortBy,
+		SortDir:    sortDir,
+		Limit:      int64(f.Limit),
+		Offset:     int64(f.Offset),
 	})
 	if err != nil {
 		return nil, 0, fmt.Errorf("查询商品列表: %w", err)
@@ -96,13 +103,18 @@ func (r *Repo) Get(ctx context.Context, id int64) (*Product, error) {
 	return productFromRow(row), nil
 }
 
-func (r *Repo) Create(ctx context.Context, name string, priceCents int64, stock int) (*Product, error) {
+func (r *Repo) Create(ctx context.Context, name string, priceCents int64, stock int, categoryID *int64) (*Product, error) {
 	row, err := r.q.CreateProduct(ctx, productdb.CreateProductParams{
 		Name:       name,
 		PriceCents: priceCents,
 		Stock:      stock,
+		CategoryID: categoryID,
 	})
 	if err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "23503" {
+			return nil, invalid("category_id", "分类不存在")
+		}
 		return nil, fmt.Errorf("创建商品: %w", err)
 	}
 	return productFromRow(row), nil
@@ -110,10 +122,16 @@ func (r *Repo) Create(ctx context.Context, name string, priceCents int64, stock 
 
 // Update 只更新客户端显式传了的字段，并用 version 做乐观锁。
 func (r *Repo) Update(ctx context.Context, id int64, in UpdateInput) (*Product, error) {
+	// -1 是 SQL 里的"保留原分类"哨兵；0 清空为 NULL；正数归到该分类。
+	categoryID := int64(-1)
+	if in.CategoryID != nil {
+		categoryID = *in.CategoryID
+	}
 	params := productdb.UpdateProductParams{
 		Name:       in.Name,
 		PriceCents: in.PriceCents,
 		Status:     in.Status,
+		CategoryID: categoryID,
 		ID:         id,
 		Version:    in.Version,
 	}
@@ -130,6 +148,10 @@ func (r *Repo) Update(ctx context.Context, id int64, in UpdateInput) (*Product, 
 	row, err := r.q.UpdateProduct(ctx, params)
 	if err == nil {
 		return productFromRow(row), nil
+	}
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "23503" {
+		return nil, invalid("category_id", "分类不存在")
 	}
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return nil, fmt.Errorf("更新商品 %d: %w", id, err)

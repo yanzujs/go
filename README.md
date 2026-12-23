@@ -25,12 +25,13 @@ cmd/api/main.go             程序入口：配置、依赖组装、路由、中�
 internal/
   user/                     用户 CRUD、注册登录、账号创建、角色修改、缓存
   product/                  商品 CRUD、分页搜索、乐观锁、原子扣/回补库存
+  category/                 商品分类 CRUD、乐观锁、按名称搜索
   order/                    订单创建/查询/支付/取消、事务、幂等键、状态机
   middleware/               RequestID、访问日志、超时、API Key、鉴权、RBAC、限流
   platform/                 apperr 错误类型、httpx 错误→HTTP 映射、token、page、
                             db（事务/迁移）、sqlutil
 web/src/                    React 管理台（api.ts、auth.tsx、theme.tsx、pages/*）
-web/src/pages/              LoginPage / RegisterPage / UsersPage / ProductsPage / OrdersPage
+web/src/pages/              LoginPage / RegisterPage / UsersPage / ProductsPage / CategoriesPage / OrdersPage
 internal/platform/db/migrations/   数据库迁移（goose）
 internal/*/queries.sql             手写 SQL（sqlc 的输入）
 internal/*/*db/                    sqlc 生成代码，不要手改
@@ -133,14 +134,18 @@ Go 服务只提供 API，不托管 `web/dist` 静态文件；生产环境请用 
 | `POST /api/auth/register` | 公开 | 注册普通账号（用户名 3–32 字符、密码 ≥8 且 ≤72 字节，bcrypt 存储） |
 | `POST /api/auth/login` | 公开 | 登录，返回 `token`、`expires_at`、`user` |
 | `GET /api/users/me` | 登录 | 当前用户信息 |
-| `GET /api/products`、`GET /api/products/:id` | 登录 | 商品列表（`q/sort/order/limit/offset`）与详情 |
+| `GET /api/products`、`GET /api/products/:id` | 登录 | 商品列表（`q/sort/order/limit/offset`，可加 `category_id` 按分类过滤）与详情 |
+| `GET /api/categories`、`GET /api/categories/:id` | 登录 | 分类列表（`q/sort/order/limit/offset`）与详情 |
+| `POST /api/categories` | 管理员 | `{name}` 新建分类；名称唯一、最长 30 个字符 |
+| `PATCH /api/categories/:id` | 管理员 | 修改分类名：`{name, version}`，乐观锁 |
+| `DELETE /api/categories/:id` | 管理员 | 删除分类；分类下还有商品时返回 409，不能删除 |
 | `GET /api/users`、`GET /api/users/:id` | 管理员 | 用户列表 / 详情 |
 | `POST /api/users` | 管理员 | `{name}` 建纯姓名记录；或 `{name, username, password, role?}` 建可登录账号（`role` 为 `user`/`admin`，默认 `user`） |
 | `PATCH /api/users/:id` | 管理员 | 修改姓名：`{name, version}`，乐观锁；此接口不接受角色 |
 | `PATCH /api/users/:id/role` | 管理员 | 修改角色：`{role, version}`，乐观锁 |
 | `POST /api/users/batch` | 管理员 | `{names:[...]}` 批量建纯姓名用户（事务） |
 | `DELETE /api/users/:id` | 管理员 | 删除；名下还有订单时返回 409 |
-| `POST /api/products`、`PATCH /api/products/:id`、`DELETE /api/products/:id` | 管理员 | 商品维护；被订单引用的商品不能硬删（409），可改为下架 |
+| `POST /api/products`、`PATCH /api/products/:id`、`DELETE /api/products/:id` | 管理员 | 商品维护；`category_id` 可空（未分类），PATCH 传 0 可清空分类；被订单引用的商品不能硬删（409），可改为下架 |
 | `GET /api/orders`、`GET /api/orders/:id` | 登录 | 普通用户只能看自己的订单；管理员可看全部并按 `user_id` 过滤 |
 | `POST /api/orders` | 登录 | `{user_id?, items:[{product_id, quantity}]}`；普通用户忽略 body 的 `user_id`，强制为本人；管理员可替指定用户下单 |
 | `POST /api/orders/:id/pay`、`POST /api/orders/:id/cancel` | 登录 | `created → paid` / `created → cancelled`；普通用户只能操作自己的订单，越权 403 |
@@ -156,7 +161,8 @@ Go 服务只提供 API，不托管 `web/dist` 静态文件；生产环境请用 
 ## 数据模型
 
 - `users`：`id, name, username(唯一,可空), password_hash, active_session_id, role(user/admin), version, created_at, updated_at`
-- `products`：`id, name, price_cents, stock, status(on_sale/off_shelf), version, created_at, updated_at`
+- `categories`：`id, name(唯一), version, created_at, updated_at`
+- `products`：`id, name, price_cents, stock, status(on_sale/off_shelf), category_id(可空, 外键→categories), version, created_at, updated_at`
 - `orders`：`id, user_id, total_cents, status(created/paid/cancelled), idempotency_key, created_at, updated_at`；
   唯一索引 `(user_id, idempotency_key)`
 - `order_items`：`id, order_id, product_id, product_name, unit_price_cents, quantity`
@@ -179,10 +185,18 @@ Go 服务只提供 API，不托管 `web/dist` 静态文件；生产环境请用 
 ### 并发与一致性
 
 - 用户/商品更新用 `version` 乐观锁：`UPDATE ... WHERE id=$1 AND version=$2`；0 行时区分 404 与 409，并返回 `current_version`。
+- 分类同样用 `version` 乐观锁；分类名唯一，重名翻译成 `field=name` 的 400；删除仍有商品的分类会被外键挡住，返回 409。
 - 下单在一个事务里：按 `product_id` 升序逐件原子扣库存（`WHERE status='on_sale' AND stock >= qty`）→ 写订单头 → 写明细。
   任何一步失败全部回滚；取消订单在同一事务里改状态并按同一顺序回补库存。
 - 订单状态用带 `WHERE status = $from` 的条件 UPDATE 翻转，并发取消只有一个成功。
 - 幂等键靠 `(user_id, idempotency_key)` 唯一索引兜底；并发同键时事务回滚后读回已落库的那一单。
+
+### 商品分类
+
+- 分类是独立领域（`internal/category`），管理员在“分类管理”页维护；所有登录用户都可以读取分类列表用于商品筛选和下拉选择。
+- `products.category_id` 可空，NULL 表示未分类；迁移 `00002_categories.sql` 不改变已有商品的分类状态。
+- 商品创建/更新接受 `category_id`：创建时省略或传 0 为未分类；更新时省略保持原样、传 0 清空、传正数归类；不存在的分类返回 400 `category_id`。
+- 商品列表支持 `GET /api/products?category_id=<id>`；管理端删除分类时如果分类下还有商品会返回 409，需要先把商品移走或改分类。
 
 ### 缓存
 

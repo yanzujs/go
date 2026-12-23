@@ -17,6 +17,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"gindemo/internal/category"
 	"gindemo/internal/middleware"
 	"gindemo/internal/order"
 	"gindemo/internal/platform/db"
@@ -73,6 +74,7 @@ func main() {
 	// 没有 Spring 那种容器，依赖就是构造函数一行行传进去。
 	repo := user.NewRepo(pool)
 	productRepo := product.NewRepo(pool)
+	categoryRepo := category.NewRepo(pool)
 
 	redisURL := os.Getenv("REDIS_URL")
 	cache, err := user.NewCache(ctx, redisURL)
@@ -90,6 +92,7 @@ func main() {
 	defer svc.Close()
 	users := user.NewHandler(svc)
 	products := product.NewHandler(product.NewService(productRepo))
+	categories := category.NewHandler(category.NewService(categoryRepo))
 	orders := order.NewHandler(order.NewService(pool))
 
 	// 登录：密钥和有效期都能用环境变量覆盖。
@@ -193,12 +196,14 @@ func main() {
 	protected := api.Group("", middleware.RequireAuth(tokens, repo))
 	users.Register(protected) // GET /users/me：看自己的资料
 	products.Register(protected)
+	categories.Register(protected)
 	orders.Register(protected)
 
 	// 管理接口再叠一层角色校验：只有 admin 能管理用户、维护商品。
 	admin := protected.Group("", middleware.RequireRole(user.RoleAdmin))
 	users.RegisterAdmin(admin)
 	products.RegisterAdmin(admin)
+	categories.RegisterAdmin(admin)
 
 	r.GET("/health", health(pool)) // 基础设施探针，不属于任何业务域，留在 main
 

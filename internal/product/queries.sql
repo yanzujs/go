@@ -12,11 +12,13 @@ WHERE id = $1;
 
 -- name: CountProducts :one
 SELECT COUNT(*) FROM products
-WHERE name ILIKE sqlc.arg('pattern')::text ESCAPE '\';
+WHERE name ILIKE sqlc.arg('pattern')::text ESCAPE '\'
+	AND (sqlc.arg('category_id')::bigint = 0 OR category_id = sqlc.arg('category_id')::bigint);
 
 -- name: ListProducts :many
 SELECT * FROM products
 WHERE name ILIKE sqlc.arg('pattern')::text ESCAPE '\'
+	AND (sqlc.arg('category_id')::bigint = 0 OR category_id = sqlc.arg('category_id')::bigint)
 ORDER BY
 	CASE WHEN sqlc.arg('sort_by')::text = 'id' AND sqlc.arg('sort_dir')::text = 'asc' THEN id END ASC,
 	CASE WHEN sqlc.arg('sort_by')::text = 'id' AND sqlc.arg('sort_dir')::text = 'desc' THEN id END DESC,
@@ -36,8 +38,9 @@ ORDER BY
 LIMIT sqlc.arg('limit')::bigint OFFSET sqlc.arg('offset')::bigint;
 
 -- name: CreateProduct :one
-INSERT INTO products (name, price_cents, stock)
-VALUES (sqlc.arg('name')::text, sqlc.arg('price_cents')::bigint, sqlc.arg('stock')::integer)
+INSERT INTO products (name, price_cents, stock, category_id)
+VALUES (sqlc.arg('name')::text, sqlc.arg('price_cents')::bigint, sqlc.arg('stock')::integer,
+	sqlc.narg('category_id')::bigint)
 RETURNING *;
 
 -- name: UpdateProduct :one
@@ -46,6 +49,11 @@ UPDATE products SET
 	price_cents = COALESCE(sqlc.narg('price_cents')::bigint, price_cents),
 	stock       = COALESCE(sqlc.narg('stock')::integer, stock),
 	status      = COALESCE(sqlc.narg('status')::text, status),
+	category_id = CASE
+		WHEN sqlc.arg('category_id')::bigint > 0 THEN sqlc.arg('category_id')::bigint
+		WHEN sqlc.arg('category_id')::bigint = 0 THEN NULL
+		ELSE category_id
+	END,
 	version     = version + 1,
 	updated_at  = now()
 WHERE id = sqlc.arg('id') AND version = sqlc.arg('version')

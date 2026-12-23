@@ -20,10 +20,16 @@ type Product struct {
 	PriceCents int64     `json:"price_cents" db:"price_cents"`
 	Stock      int       `json:"stock" db:"stock"`
 	Status     string    `json:"status" db:"status"`
+	CategoryID *int64    `json:"category_id" db:"category_id"` // nil 表示未分类
 	Version    int64     `json:"version" db:"version"`
 	CreatedAt  time.Time `json:"created_at" db:"created_at"`
 	UpdatedAt  time.Time `json:"updated_at" db:"updated_at"`
 }
 
-type ListFilter = page.Filter
+// ListFilter 在公共分页参数上多一个"按分类过滤"。
+type ListFilter struct {
+	page.Filter
+	CategoryID int64 // 0 表示不过滤
+}
+
 type Page = page.Page[Product]

@@ -1,4 +1,5 @@
 import {
+  AppstoreOutlined,
   LogoutOutlined,
   ProfileOutlined,
   ShoppingOutlined,
@@ -22,6 +23,12 @@ const menuItems = [
     adminOnly: false,
   },
   {
+    key: '/categories',
+    icon: <AppstoreOutlined />,
+    label: '分类管理',
+    adminOnly: true,
+  },
+  {
     key: '/orders',
     icon: <ProfileOutlined />,
     label: '订单管理',
@@ -32,6 +39,7 @@ const menuItems = [
 const pageMeta: Record<string, { title: string; desc: string }> = {
   '/users': { title: '用户管理', desc: '查看、创建与维护系统账号与角色权限。' },
   '/products': { title: '商品管理', desc: '维护商品信息、价格、库存与上下架状态。' },
+  '/categories': { title: '分类管理', desc: '维护商品分类，商品可按分类归类与筛选。' },
   '/orders': { title: '订单管理', desc: '查看订单、处理支付与取消，跟踪商品明细。' },
 }
 

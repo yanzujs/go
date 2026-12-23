@@ -16,7 +16,7 @@ const (
 type Repoer interface {
 	List(ctx context.Context, f ListFilter) ([]Product, int, error)
 	Get(ctx context.Context, id int64) (*Product, error)
-	Create(ctx context.Context, name string, priceCents int64, stock int) (*Product, error)
+	Create(ctx context.Context, name string, priceCents int64, stock int, categoryID *int64) (*Product, error)
 	Update(ctx context.Context, id int64, in UpdateInput) (*Product, error)
 	Delete(ctx context.Context, id int64) error
 }
@@ -39,6 +39,9 @@ func (s *Service) List(ctx context.Context, f ListFilter) (*Page, error) {
 	}
 	if f.Offset < 0 {
 		return nil, invalid("offset", "offset 不能为负数")
+	}
+	if f.CategoryID < 0 {
+		return nil, invalid("category_id", "category_id 不能为负数")
 	}
 
 	switch f.SortBy {
@@ -81,7 +84,7 @@ func (s *Service) Get(ctx context.Context, id int64) (*Product, error) {
 	return s.repo.Get(ctx, id)
 }
 
-func (s *Service) Create(ctx context.Context, name string, priceCents int64, stock int) (*Product, error) {
+func (s *Service) Create(ctx context.Context, name string, priceCents int64, stock int, categoryID *int64) (*Product, error) {
 	name, err := normalizeName(name)
 	if err != nil {
 		return nil, err
@@ -92,14 +95,18 @@ func (s *Service) Create(ctx context.Context, name string, priceCents int64, sto
 	if stock < 0 {
 		return nil, invalid("stock", "stock 不能为负数")
 	}
-	return s.repo.Create(ctx, name, priceCents, stock)
+	categoryID, err = normalizeCategoryID(categoryID)
+	if err != nil {
+		return nil, err
+	}
+	return s.repo.Create(ctx, name, priceCents, stock, categoryID)
 }
 
 func (s *Service) Update(ctx context.Context, id int64, in UpdateInput) (*Product, error) {
 	if in.Version < 1 {
 		return nil, invalid("version", "version 必须大于 0")
 	}
-	if in.Name == nil && in.PriceCents == nil && in.Stock == nil && in.Status == nil {
+	if in.Name == nil && in.PriceCents == nil && in.Stock == nil && in.Status == nil && in.CategoryID == nil {
 		return nil, invalid("body", "至少提供一个要修改的字段")
 	}
 
@@ -123,6 +130,9 @@ func (s *Service) Update(ctx context.Context, id int64, in UpdateInput) (*Produc
 			return nil, invalid("status", "status 只支持 on_sale、off_shelf")
 		}
 	}
+	if in.CategoryID != nil && *in.CategoryID < 0 {
+		return nil, invalid("category_id", "category_id 不能为负数")
+	}
 
 	return s.repo.Update(ctx, id, in)
 }
@@ -140,4 +150,16 @@ func normalizeName(name string) (string, error) {
 		return "", invalid("name", "name 不能超过 80 个字符")
 	}
 	return name, nil
+}
+
+// normalizeCategoryID 统一"未分类"的表示：nil 和 0 都表示没有分类。
+// 正数才是真实分类 ID，负数拒绝。
+func normalizeCategoryID(id *int64) (*int64, error) {
+	if id == nil || *id == 0 {
+		return nil, nil
+	}
+	if *id < 0 {
+		return nil, invalid("category_id", "category_id 不能为负数")
+	}
+	return id, nil
 }

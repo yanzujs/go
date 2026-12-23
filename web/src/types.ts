@@ -29,12 +29,22 @@ export interface LoginResult {
 
 export type ProductStatus = 'on_sale' | 'off_shelf'
 
+export interface Category {
+  id: number
+  name: string
+  version: number
+  created_at: string
+  updated_at: string
+}
+
 export interface Product {
   id: number
   name: string
   price_cents: number
   stock: number
   status: ProductStatus
+  /** nil/缺失表示未分类 */
+  category_id: number | null
   version: number
   created_at: string
   updated_at: string

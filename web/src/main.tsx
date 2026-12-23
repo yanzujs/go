@@ -12,6 +12,7 @@ import LoginPage from './pages/LoginPage'
 import RegisterPage from './pages/RegisterPage'
 import UsersPage from './pages/UsersPage'
 import ProductsPage from './pages/ProductsPage'
+import CategoriesPage from './pages/CategoriesPage'
 import OrdersPage from './pages/OrdersPage'
 
 // 主题色板要通过 ConfigProvider 传给 antd，所以拆一层组件在 ThemeProvider 内部读 mode。
@@ -39,6 +40,14 @@ function ThemedRoot() {
                   element={
                     <RequireAdmin>
                       <UsersPage />
+                    </RequireAdmin>
+                  }
+                />
+                <Route
+                  path="/categories"
+                  element={
+                    <RequireAdmin>
+                      <CategoriesPage />
                     </RequireAdmin>
                   }
                 />

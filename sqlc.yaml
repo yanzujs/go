@@ -47,3 +47,19 @@ sql:
             go_type: "time.Time"
           - db_type: "pg_catalog.int4"
             go_type: "int"
+
+  - engine: "postgresql"
+    schema: "internal/platform/db/migrations"
+    queries: "internal/category/queries.sql"
+    gen:
+      go:
+        package: "categorydb"
+        out: "internal/category/categorydb"
+        sql_package: "pgx/v5"
+        emit_empty_slices: true
+        emit_pointers_for_null_types: true
+        overrides:
+          - db_type: "timestamptz"
+            go_type: "time.Time"
+          - db_type: "pg_catalog.int4"
+            go_type: "int"

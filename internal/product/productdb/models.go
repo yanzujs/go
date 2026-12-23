@@ -8,6 +8,14 @@ import (
 	"time"
 )
 
+type Category struct {
+	ID        int64
+	Name      string
+	Version   int64
+	CreatedAt time.Time
+	UpdatedAt time.Time
+}
+
 type Order struct {
 	ID             int64
 	UserID         int64
@@ -36,6 +44,7 @@ type Product struct {
 	Version    int64
 	CreatedAt  time.Time
 	UpdatedAt  time.Time
+	CategoryID *int64
 }
 
 type User struct {
