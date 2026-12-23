@@ -3,7 +3,6 @@ module gindemo
 go 1.27.4
 
 require (
-	github.com/alicebob/miniredis/v2 v2.41.0
 	github.com/gin-gonic/gin v1.12.0
 	github.com/golang-jwt/jwt/v5 v5.4.0
 	github.com/jackc/pgx/v5 v5.13.0
@@ -40,7 +39,6 @@ require (
 	github.com/quic-go/quic-go v0.66.0 // indirect
 	github.com/twitchyliquid64/golang-asm v0.15.1 // indirect
 	github.com/ugorji/go/codec v1.3.2 // indirect
-	github.com/yuin/gopher-lua v1.1.2 // indirect
 	go.mongodb.org/mongo-driver/v2 v2.11.0 // indirect
 	go.uber.org/atomic v1.12.0 // indirect
 	go.uber.org/multierr v1.11.0 // indirect
