@@ -69,3 +69,17 @@ SELECT EXISTS (
 	SELECT 1 FROM users
 	WHERE id = sqlc.arg('id') AND active_session_id = sqlc.arg('session_id')::text
 );
+
+-- name: CountLoginAdmins :one
+SELECT COUNT(*) FROM users
+WHERE role = 'admin' AND username IS NOT NULL AND password_hash IS NOT NULL;
+
+-- name: GetUserRole :one
+SELECT role FROM users
+WHERE id = $1;
+
+-- name: UpdateUserRole :one
+UPDATE users
+SET role = sqlc.arg('role')::text, version = version + 1, updated_at = now()
+WHERE id = sqlc.arg('id') AND version = sqlc.arg('version')
+RETURNING *;

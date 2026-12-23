@@ -7,6 +7,7 @@ import (
 	"math"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"gindemo/internal/platform/db"
 	"gindemo/internal/platform/sqlutil"
@@ -148,6 +149,12 @@ func (r *Repo) Update(ctx context.Context, id int64, in UpdateInput) (*Product, 
 func (r *Repo) Delete(ctx context.Context, id int64) error {
 	n, err := r.q.DeleteProduct(ctx, id)
 	if err != nil {
+		// 商品已经出现在订单明细里时外键会阻止删除。
+		// 这是业务冲突（409），可改用下架；不要把它当成 500 漏给客户端。
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "23503" {
+			return fmt.Errorf("%w: 该商品已出现在订单中，不能删除，可改为下架", ErrInUse)
+		}
 		return fmt.Errorf("删除商品 %d: %w", id, err)
 	}
 	if n == 0 {

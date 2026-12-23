@@ -13,6 +13,9 @@ var ErrNotFound = errors.New("资源不存在")
 // ErrConflict 表示乐观锁冲突：别人先改了这条记录。
 var ErrConflict = errors.New("数据已被其他人修改")
 
+// ErrInUse 表示资源仍被其它数据引用，暂时不能删除。handler 统一映射成 409。
+var ErrInUse = errors.New("资源正在使用中")
+
 // ErrUnauthorized 表示身份不可信：没登录、token 失效、账号密码不对。
 // handler 统一映射成 401，前端收到后应该回到登录页。
 var ErrUnauthorized = errors.New("未授权")

@@ -29,6 +29,9 @@ func RespondError(c *gin.Context, err error) {
 		}
 		c.JSON(http.StatusConflict, body)
 
+	case errors.Is(err, apperr.ErrInUse):
+		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+
 	case errors.As(err, &ve):
 		c.JSON(http.StatusBadRequest, gin.H{"error": ve.Msg, "field": ve.Field})
 

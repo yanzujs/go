@@ -94,19 +94,36 @@ export const authApi = {
       method: 'POST',
       body: JSON.stringify({ username, password }),
     }),
+  register: (username: string, password: string) =>
+    request<{ user: User }>('/api/auth/register', {
+      method: 'POST',
+      body: JSON.stringify({ username, password }),
+    }),
   // 用 token 换"当前是谁"：刷新页面时用它覆盖 localStorage 里的旧资料
   me: () => request<User>('/api/users/me'),
+}
+
+export interface CreateUserInput {
+  name: string
+  username: string
+  password: string
+  role: User['role']
 }
 
 export const usersApi = {
   list: (p: ListParams) => request<Page<User>>(`/api/users${buildQuery({ ...p })}`),
   get: (id: number) => request<User>(`/api/users/${id}`),
-  create: (name: string) =>
-    request<User>('/api/users', { method: 'POST', body: JSON.stringify({ name }) }),
+  create: (input: CreateUserInput) =>
+    request<User>('/api/users', { method: 'POST', body: JSON.stringify(input) }),
   update: (id: number, name: string, version: number) =>
     request<User>(`/api/users/${id}`, {
       method: 'PATCH',
       body: JSON.stringify({ name, version }),
+    }),
+  updateRole: (id: number, role: User['role'], version: number) =>
+    request<User>(`/api/users/${id}/role`, {
+      method: 'PATCH',
+      body: JSON.stringify({ role, version }),
     }),
   remove: (id: number) =>
     request<{ deleted: number }>(`/api/users/${id}`, { method: 'DELETE' }),

@@ -9,6 +9,18 @@ import (
 	"context"
 )
 
+const countLoginAdmins = `-- name: CountLoginAdmins :one
+SELECT COUNT(*) FROM users
+WHERE role = 'admin' AND username IS NOT NULL AND password_hash IS NOT NULL
+`
+
+func (q *Queries) CountLoginAdmins(ctx context.Context) (int64, error) {
+	row := q.db.QueryRow(ctx, countLoginAdmins)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const countUsers = `-- name: CountUsers :one
 SELECT COUNT(*) FROM users
 WHERE name ILIKE $1::text ESCAPE '\'
@@ -155,6 +167,18 @@ func (q *Queries) GetUserByUsername(ctx context.Context, username string) (User,
 	return i, err
 }
 
+const getUserRole = `-- name: GetUserRole :one
+SELECT role FROM users
+WHERE id = $1
+`
+
+func (q *Queries) GetUserRole(ctx context.Context, id int64) (string, error) {
+	row := q.db.QueryRow(ctx, getUserRole, id)
+	var role string
+	err := row.Scan(&role)
+	return role, err
+}
+
 const getUserVersion = `-- name: GetUserVersion :one
 SELECT version FROM users
 WHERE id = $1
@@ -280,6 +304,36 @@ type UpdateUserParams struct {
 
 func (q *Queries) UpdateUser(ctx context.Context, arg UpdateUserParams) (User, error) {
 	row := q.db.QueryRow(ctx, updateUser, arg.Name, arg.ID, arg.Version)
+	var i User
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.Username,
+		&i.PasswordHash,
+		&i.ActiveSessionID,
+		&i.Role,
+		&i.Version,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const updateUserRole = `-- name: UpdateUserRole :one
+UPDATE users
+SET role = $1::text, version = version + 1, updated_at = now()
+WHERE id = $2 AND version = $3
+RETURNING id, name, username, password_hash, active_session_id, role, version, created_at, updated_at
+`
+
+type UpdateUserRoleParams struct {
+	Role    string
+	ID      int64
+	Version int64
+}
+
+func (q *Queries) UpdateUserRole(ctx context.Context, arg UpdateUserRoleParams) (User, error) {
+	row := q.db.QueryRow(ctx, updateUserRole, arg.Role, arg.ID, arg.Version)
 	var i User
 	err := row.Scan(
 		&i.ID,

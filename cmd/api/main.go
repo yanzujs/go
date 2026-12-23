@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -31,8 +32,15 @@ func main() {
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
 	slog.SetDefault(logger)
 
+	// APP_ENV=production 时启用严格配置检查（缺少生产必需配置直接拒绝启动）。
+	// 不设置时为本地开发模式，保留随机 JWT 密钥等便利的兜底行为。
+	production := os.Getenv("APP_ENV") == "production"
+
 	dsn := os.Getenv("DATABASE_URL")
 	if dsn == "" {
+		if production {
+			fatal(logger, "生产环境必须设置 DATABASE_URL", errors.New("DATABASE_URL 未设置"))
+		}
 		dsn = defaultDSN
 	}
 
@@ -49,7 +57,8 @@ func main() {
 	if err := pool.Ping(ctx); err != nil {
 		fatal(logger, "连接数据库失败", err)
 	}
-	logger.Info("数据库已连接", "dsn", dsn)
+	// 不打印 DSN：URL 里可能带数据库密码。
+	logger.Info("数据库已连接")
 
 	// 2. 应用版本化迁移：表结构只由 internal/platform/db/migrations 里的 SQL 定义，
 	// 已执行过的版本记录在 goose_db_version 表中，重复启动不会重跑。
@@ -73,7 +82,8 @@ func main() {
 	if redisURL == "" {
 		logger.Info("缓存使用进程内实现（未配置 REDIS_URL）")
 	} else {
-		logger.Info("缓存使用 Redis", "url", redisURL)
+		// 不打印 Redis URL：里面可能带密码。
+		logger.Info("缓存使用 Redis")
 	}
 
 	svc := user.NewService(repo, cache)
@@ -86,10 +96,16 @@ func main() {
 	// 没配密钥就随机生成——服务能起来，但重启后所有旧 token 都会失效。
 	jwtSecret := os.Getenv("JWT_SECRET")
 	if jwtSecret == "" {
+		if production {
+			fatal(logger, "生产环境必须设置 JWT_SECRET", errors.New("JWT_SECRET 未设置"))
+		}
 		var b [32]byte
 		_, _ = rand.Read(b[:])
 		jwtSecret = hex.EncodeToString(b[:])
 		logger.Warn("JWT_SECRET 未设置，已生成临时密钥（重启后 token 全部失效）")
+	}
+	if production && len(jwtSecret) < 32 {
+		fatal(logger, "生产环境的 JWT_SECRET 至少需要 32 字节", errors.New("JWT_SECRET 太短"))
 	}
 	tokens := token.NewManager([]byte(jwtSecret), envDuration(logger, "JWT_TTL", 2*time.Hour))
 
@@ -103,17 +119,54 @@ func main() {
 			logger.Info("已创建管理员账号", "username", "admin")
 		}
 	} else {
-		logger.Warn("SEED_ADMIN_PASSWORD 未设置，当前没有可登录的账号")
+		checkCtx, cancelCheck := context.WithTimeout(context.Background(), 5*time.Second)
+		admins, err := repo.CountLoginAdmins(checkCtx)
+		cancelCheck()
+		if err != nil {
+			fatal(logger, "检查可登录管理员失败", err)
+		}
+		if admins == 0 {
+			if production {
+				fatal(logger, "生产环境没有可登录的管理员账号，请设置 SEED_ADMIN_PASSWORD 完成首次初始化",
+					errors.New("缺少管理员账号"))
+			}
+			logger.Warn("SEED_ADMIN_PASSWORD 未设置，当前没有可登录的账号")
+		} else {
+			logger.Info("未设置 SEED_ADMIN_PASSWORD，沿用库里已有的管理员账号", "admins", admins)
+		}
 	}
 
 	// 4. 中间件 + 路由
 	r := gin.New()
+	// Gin 默认信任所有代理：任何人都能用 X-Forwarded-For 伪造 ClientIP，绕过按 IP 限流。
+	// 默认不信任任何代理，ClientIP 直接用 TCP 连接的 RemoteAddr；
+	// 部署在 Nginx 等反向代理后面时，用 TRUSTED_PROXIES 显式列代理 IP/CIDR（逗号分隔）。
+	if err := r.SetTrustedProxies(parseTrustedProxies(os.Getenv("TRUSTED_PROXIES"))); err != nil {
+		fatal(logger, "TRUSTED_PROXIES 配置不合法", err)
+	}
 
-	// 每 IP 平均 20 req/s，允许瞬时突发 40 个；可用环境变量覆盖，方便演示和压测
-	limiter := middleware.NewLimiter(
-		envFloat(logger, "RATE_LIMIT_RPS", 20),
-		envInt(logger, "RATE_LIMIT_BURST", 40),
-	)
+	// 每 IP 平均 20 req/s，允许瞬时突发 40 个；可用环境变量覆盖，方便演示和压测。
+	// 配了 REDIS_URL 时刻意用 Redis 共享令牌桶，多实例才真正共享同一份额度；
+	// 没配就是单进程内存限流。
+	rps := envFloat(logger, "RATE_LIMIT_RPS", 20)
+	burst := envInt(logger, "RATE_LIMIT_BURST", 40)
+	var limiter interface {
+		Middleware() gin.HandlerFunc
+		Close()
+	}
+	if redisURL == "" {
+		limiter = middleware.NewLimiter(rps, burst)
+		logger.Info("限流使用进程内令牌桶（多实例部署请配置 REDIS_URL）", "rps", rps, "burst", burst)
+	} else {
+		limiterCtx, cancelLimiter := context.WithTimeout(context.Background(), 5*time.Second)
+		redisLimiter, limiterErr := middleware.NewRedisLimiter(limiterCtx, redisURL, rps, burst)
+		cancelLimiter()
+		if limiterErr != nil {
+			fatal(logger, "初始化 Redis 限流器失败", limiterErr)
+		}
+		limiter = redisLimiter
+		logger.Info("限流使用 Redis 共享令牌桶", "rps", rps, "burst", burst)
+	}
 	defer limiter.Close()
 
 	r.Use(
@@ -215,6 +268,23 @@ func envDuration(logger *slog.Logger, key string, def time.Duration) time.Durati
 		return def
 	}
 	return v
+}
+
+// parseTrustedProxies 解析逗号分隔的代理 IP/CIDR。
+// 空串返回 nil，表示不信任任何代理（Gin 的 SetTrustedProxies(nil) 语义）。
+func parseTrustedProxies(raw string) []string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return nil
+	}
+	parts := strings.Split(raw, ",")
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 func health(pool *pgxpool.Pool) gin.HandlerFunc {

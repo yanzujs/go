@@ -1,0 +1,225 @@
+# gin-demo
+
+一个用 Go + React 写的电商后台示例项目：后端是 Gin REST API，前端是 Ant Design 管理台，
+覆盖用户、商品、订单三个业务域。项目重点演示真实项目里常见的后端工程实践：
+
+- 分层与依赖倒置（Handler → Service → Repo → sqlc）、统一错误映射
+- JWT 登录、单会话顶号、RBAC、管理员与普通用户的数据归属隔离
+- `version` 乐观锁、事务、原子扣库存、订单状态机、下单幂等键
+- 用户详情缓存（进程内 / Redis）、按 IP 令牌桶限流（进程内 / Redis 共享）
+- 版本化数据库迁移（goose）、sqlc 生成类型安全查询
+- React 管理台：登录/注册、用户/商品/订单管理、亮暗主题
+
+## 技术栈
+
+| 层 | 技术 |
+|---|---|
+| 后端 | Go 1.27.4、Gin v1.12、pgx v5 连接池、sqlc、goose、go-redis v9、golang-jwt v5、bcrypt |
+| 数据库 | PostgreSQL（必需）、Redis（可选；配置后共享缓存与共享限流） |
+| 前端 | React 19、TypeScript、Vite 8、Ant Design 6、React Router 7、dayjs |
+
+## 目录结构
+
+```text
+cmd/api/main.go             程序入口：配置、依赖组装、路由、中间件、优雅关闭
+internal/
+  user/                     用户 CRUD、注册登录、账号创建、角色修改、缓存
+  product/                  商品 CRUD、分页搜索、乐观锁、原子扣/回补库存
+  order/                    订单创建/查询/支付/取消、事务、幂等键、状态机
+  middleware/               RequestID、访问日志、超时、API Key、鉴权、RBAC、限流
+  platform/                 apperr 错误类型、httpx 错误→HTTP 映射、token、page、
+                            db（事务/迁移）、sqlutil
+web/src/                    React 管理台（api.ts、auth.tsx、theme.tsx、pages/*）
+web/src/pages/              LoginPage / RegisterPage / UsersPage / ProductsPage / OrdersPage
+internal/platform/db/migrations/   数据库迁移（goose）
+internal/*/queries.sql             手写 SQL（sqlc 的输入）
+internal/*/*db/                    sqlc 生成代码，不要手改
+sqlc.yaml                  sqlc 配置
+```
+
+## 快速开始
+
+### 0. 前置条件
+
+- Go 1.27.4
+- Node.js + npm
+- PostgreSQL（示例默认连接 `postgres://postgres@127.0.0.1:5432/learn?sslmode=disable`）
+- Redis（可选）
+
+先建一个空库：
+
+```sql
+CREATE DATABASE learn;
+```
+
+### 1. 启动后端
+
+PowerShell：
+
+```powershell
+$env:SEED_ADMIN_PASSWORD = 'ChangeMe-please-123'   # 首次初始化 admin 账号；已存在不会重置密码
+$env:JWT_SECRET = 'replace-with-a-random-secret-of-at-least-32-bytes'
+go run ./cmd/api
+```
+
+bash：
+
+```bash
+SEED_ADMIN_PASSWORD='ChangeMe-please-123' \
+JWT_SECRET='replace-with-a-random-secret-of-at-least-32-bytes' \
+go run ./cmd/api
+```
+
+服务监听 `http://127.0.0.1:8080`。启动时会自动执行版本化迁移；设置
+`SEED_ADMIN_PASSWORD` 时会创建用户名为 `admin` 的管理员账号。
+
+### 2. 启动前端
+
+```powershell
+cd web
+npm install
+npm run dev
+```
+
+打开 `http://localhost:5173`。开发服务器会把 `/api`、`/health` 代理到 `127.0.0.1:8080`。
+
+如果后端设置了 `API_KEY`，在 `web/.env.local` 里写同一个值后重启/重新构建前端：
+
+```dotenv
+VITE_API_KEY=与后端 API_KEY 相同的值
+```
+
+### 3. 构建
+
+```powershell
+go build -o bin/api.exe ./cmd/api
+cd web
+npm run build
+```
+
+Go 服务只提供 API，不托管 `web/dist` 静态文件；生产环境请用 Nginx/静态服务器托管前端，
+并把 `/api`、`/health` 转发到 8080。
+
+## 环境变量
+
+### 后端
+
+| 变量 | 默认值 | 说明 |
+|---|---|---|
+| `APP_ENV` | 未设置（开发模式） | 设为 `production` 开启严格检查：必须显式设置 `DATABASE_URL`、`JWT_SECRET`（≥32 字节），且必须存在可登录管理员或设置 `SEED_ADMIN_PASSWORD` |
+| `DATABASE_URL` | `postgres://postgres@127.0.0.1:5432/learn?sslmode=disable` | PostgreSQL 连接串；生产环境必填 |
+| `REDIS_URL` | 空 | 空：进程内缓存 + 进程内限流。设置后：Redis 共享缓存 + Redis 共享令牌桶（启动时探活，失败即退出） |
+| `JWT_SECRET` | 空（开发模式随机生成） | JWT HS256 密钥。开发模式未设置时每次启动随机生成、重启旧 token 失效；生产环境必填且 ≥32 字节 |
+| `JWT_TTL` | `2h` | 登录 token 有效期（Go duration 字符串，如 `30m`、`12h`） |
+| `SEED_ADMIN_PASSWORD` | 空 | 设置后在启动时创建/提升 `admin` 账号（密码只在首次创建时生效，不会覆盖已有密码） |
+| `API_KEY` | 空 | 可选网关级门禁。设置后 `/api` 下所有请求（含登录）都必须带 `X-API-Key`；前端用 `VITE_API_KEY` 对应 |
+| `RATE_LIMIT_RPS` | `20` | 每个客户端 IP 的平均请求速率（令牌/秒） |
+| `RATE_LIMIT_BURST` | `40` | 每个客户端 IP 的瞬时突发容量 |
+| `TRUSTED_PROXIES` | 空 | 逗号分隔的可信反向代理 IP/CIDR。空 = 不信任任何代理，`ClientIP()` 取 TCP 连接的 RemoteAddr；部署在 Nginx 等后面时显式配置，否则所有请求的客户端 IP 都会是代理 IP，且不能信任 `X-Forwarded-For` |
+
+### 前端
+
+| 变量 | 说明 |
+|---|---|
+| `VITE_API_KEY` | 可选，与后端 `API_KEY` 相同的值。Vite 在启动/构建时注入。**该值会打进浏览器产物，只能当粗粒度门禁，不能当应用层机密** |
+
+## API 一览
+
+除公开接口外，均要求 `Authorization: Bearer <token>`。401 = 未登录/token 失效/被新登录顶掉；
+403 = 已登录但无权限。
+
+| 方法与路径 | 权限 | 说明 |
+|---|---|---|
+| `POST /api/auth/register` | 公开 | 注册普通账号（用户名 3–32 字符、密码 ≥8 且 ≤72 字节，bcrypt 存储） |
+| `POST /api/auth/login` | 公开 | 登录，返回 `token`、`expires_at`、`user` |
+| `GET /api/users/me` | 登录 | 当前用户信息 |
+| `GET /api/products`、`GET /api/products/:id` | 登录 | 商品列表（`q/sort/order/limit/offset`）与详情 |
+| `GET /api/users`、`GET /api/users/:id` | 管理员 | 用户列表 / 详情 |
+| `POST /api/users` | 管理员 | `{name}` 建纯姓名记录；或 `{name, username, password, role?}` 建可登录账号（`role` 为 `user`/`admin`，默认 `user`） |
+| `PATCH /api/users/:id` | 管理员 | 修改姓名：`{name, version}`，乐观锁；此接口不接受角色 |
+| `PATCH /api/users/:id/role` | 管理员 | 修改角色：`{role, version}`，乐观锁 |
+| `POST /api/users/batch` | 管理员 | `{names:[...]}` 批量建纯姓名用户（事务） |
+| `DELETE /api/users/:id` | 管理员 | 删除；名下还有订单时返回 409 |
+| `POST /api/products`、`PATCH /api/products/:id`、`DELETE /api/products/:id` | 管理员 | 商品维护；被订单引用的商品不能硬删（409），可改为下架 |
+| `GET /api/orders`、`GET /api/orders/:id` | 登录 | 普通用户只能看自己的订单；管理员可看全部并按 `user_id` 过滤 |
+| `POST /api/orders` | 登录 | `{user_id?, items:[{product_id, quantity}]}`；普通用户忽略 body 的 `user_id`，强制为本人；管理员可替指定用户下单 |
+| `POST /api/orders/:id/pay`、`POST /api/orders/:id/cancel` | 登录 | `created → paid` / `created → cancelled`；普通用户只能操作自己的订单，越权 403 |
+| `GET /health` | 公开 | 数据库健康检查 |
+
+补充：
+
+- 列表分页参数 `limit`（默认 20，最大 100）、`offset`、`q`、`sort`、`order`，排序字段有白名单。
+- 创建订单支持 `Idempotency-Key` 请求头（≤128 字符）：同一个用户同一个 key 只真正建一单。
+  重放返回 200 且带 `Idempotent-Replay: true`；首次创建 201。
+- 错误体统一为 `{ "error": "..." }`，校验错误额外带 `field`，乐观锁冲突额外带 `current_version`。
+
+## 数据模型
+
+- `users`：`id, name, username(唯一,可空), password_hash, active_session_id, role(user/admin), version, created_at, updated_at`
+- `products`：`id, name, price_cents, stock, status(on_sale/off_shelf), version, created_at, updated_at`
+- `orders`：`id, user_id, total_cents, status(created/paid/cancelled), idempotency_key, created_at, updated_at`；
+  唯一索引 `(user_id, idempotency_key)`
+- `order_items`：`id, order_id, product_id, product_name, unit_price_cents, quantity`
+  （保存下单时的商品名/单价快照，之后改价改名不影响历史订单）
+
+## 设计说明
+
+### 鉴权与权限
+
+- 密码用 bcrypt；登录生成 128 位随机会话 ID 写进 JWT 的 `jti`，同时写入
+  `users.active_session_id`。同一账号再次登录会覆盖它，旧 token 的下一次请求立即 401（单会话）。
+- `RequireAuth` 每次请求都要核对会话是否有效，并且**从数据库读取当前角色覆盖 token 里的旧 `role`**。
+  所以修改角色/降权后立即生效，不用等旧 token 过期；查不清时 fail-closed（503）。
+- JWT 只认 HS256，必须带 `exp` 和 `jti`。
+- 普通用户与订单的归属隔离在订单 handler 内完成：`user_id` 一律取 token 身份，
+  查询/支付/取消他人订单返回 403。管理员可以管理所有订单。
+- 公开注册只能创建 `user` 角色；只有管理员能通过 `POST /api/users`、
+  `PATCH /api/users/:id/role` 指定角色。
+
+### 并发与一致性
+
+- 用户/商品更新用 `version` 乐观锁：`UPDATE ... WHERE id=$1 AND version=$2`；0 行时区分 404 与 409，并返回 `current_version`。
+- 下单在一个事务里：按 `product_id` 升序逐件原子扣库存（`WHERE status='on_sale' AND stock >= qty`）→ 写订单头 → 写明细。
+  任何一步失败全部回滚；取消订单在同一事务里改状态并按同一顺序回补库存。
+- 订单状态用带 `WHERE status = $from` 的条件 UPDATE 翻转，并发取消只有一个成功。
+- 幂等键靠 `(user_id, idempotency_key)` 唯一索引兜底；并发同键时事务回滚后读回已落库的那一单。
+
+### 缓存
+
+- 只缓存用户详情，cache-aside，TTL 30 秒；列表不缓存。
+- 未配置 `REDIS_URL` 用带锁和后台清理的进程内 map；配置后用 Redis，并在 Redis 故障时退化为 miss 回源数据库。
+- **更新/改角色成功后删除缓存，不写新值**，让下一次读取回源；再配合 30 秒 TTL 限制极端并发下的不一致窗口。
+- 多实例部署如果不配 `REDIS_URL`，每个实例各有一份缓存，最多可能旧 30 秒；需要共享缓存请配 Redis。
+
+### 限流与客户端 IP
+
+- 按客户端 IP 的令牌桶：默认 20 req/s、突发 40；429 带 `Retry-After`。
+- 未配置 `REDIS_URL` 是进程内限流，多实例各自计算；配置 `REDIS_URL` 后用 Redis Lua 脚本原子完成共享令牌桶
+  （时间用 Redis 服务器 `TIME`，实例间不依赖本地时钟）。Redis 运行期故障时降级为本地令牌桶，避免把所有请求拒掉。
+- 默认不信任反向代理（`TRUSTED_PROXIES` 为空）；部署在 Nginx 等代理后必须显式配置可信代理 CIDR，
+  否则所有请求会按代理 IP 限流；同时也避免客户端伪造 `X-Forwarded-For` 绕过限流。
+
+### 错误映射
+
+`internal/platform/httpx` 是领域错误到 HTTP 状态码的唯一映射点：
+400 校验、401 未授权、403 无权限、404 不存在、409 版本/状态/库存/下架/资源被引用冲突、
+504 请求超时、500 其他。
+
+## 开发提示
+
+- 修改表结构：在 `internal/platform/db/migrations/` 新增编号更大的迁移文件，不要改已经执行过的历史迁移。
+- 修改 SQL：先改 `internal/*/queries.sql`，再运行 `sqlc generate`（配置见 `sqlc.yaml`）。
+  生成目录 `internal/*/*db/` 不要手改。
+- 前端请求封装在 `web/src/api.ts`：自动带 `Authorization` 和（若配置的）`X-API-Key`；
+  非登录接口 401 会清本地会话并跳回登录页。
+
+## 已知边界（有意保留的取舍）
+
+- `VITE_API_KEY` 属于前端构建产物，任何访问者都能看到；它只是粗粒度门禁，真正的用户鉴权靠 JWT。
+  高安全场景请只在服务端到服务端之间使用 API Key，并配合 HTTPS、网关鉴权。
+- 用户缓存是 cache-aside + TTL；跨实例、跨请求的极端并发下仍可能有最长约 30 秒的脏读窗口，需要更强一致请直接读库。
+- 幂等键只记录下单成功的结果，没有实现"请求进行中"的占位锁；并发同键由唯一索引回滚兜底，调用方仍应使用相同 key 重试。
+- 订单状态机目前只有 `created → paid | cancelled`，已支付订单不支持取消/退款。
+- 管理员可以在 API 上修改自己的角色（管理界面刻意隐藏了这一操作，避免把自己锁在门外）。
+- 当前前端在登录时把用户资料缓存在 localStorage；若角色被别的管理员修改，后端权限立即生效，
+  但界面菜单要等下一次刷新（`GET /api/users/me`）才会同步。

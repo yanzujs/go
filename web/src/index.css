@@ -495,6 +495,19 @@ body {
   color: var(--muted);
 }
 
+.login-foot {
+  margin-top: 16px;
+  text-align: center;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.login-foot a {
+  margin-left: 4px;
+  color: var(--accent);
+  font-weight: 600;
+}
+
 /* ============================================================
    响应式
    ============================================================ */

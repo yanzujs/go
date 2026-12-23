@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"strings"
 	"unicode/utf8"
+
+	"golang.org/x/crypto/bcrypt"
 )
 
 const (
@@ -21,7 +23,9 @@ type Repoer interface {
 	List(ctx context.Context, f ListFilter) ([]User, int, error)
 	Get(ctx context.Context, id int64) (*User, error)
 	Create(ctx context.Context, name string) (*User, error)
+	CreateCredential(ctx context.Context, name, username, passwordHash, role string) (*User, error)
 	Update(ctx context.Context, id int64, name string, version int64) (*User, error)
+	UpdateRole(ctx context.Context, id int64, role string, version int64) (*User, error)
 	Delete(ctx context.Context, id int64) error
 	CreateBatch(ctx context.Context, names []string) ([]User, error)
 }
@@ -100,7 +104,7 @@ func (s *Service) Get(ctx context.Context, id int64) (*User, error) {
 		return nil, err
 	}
 	s.cache.Set(ctx, u)
-	return u, nil
+	return u, nil 
 }
 
 func (s *Service) Create(ctx context.Context, name string) (*User, error) {
@@ -114,6 +118,74 @@ func (s *Service) Create(ctx context.Context, name string) (*User, error) {
 		return nil, err
 	}
 	s.cache.Set(ctx, u)
+	return u, nil
+}
+
+// CreateAccountInput 是管理员建"可登录账号"的入参：显示名、登录名、初始密码、角色。
+type CreateAccountInput struct {
+	Name     string
+	Username string
+	Password string
+	Role     string
+}
+
+// CreateAccount 建一个可以登录的账号（管理员接口专用）。
+// 它和公开注册的区别是显示名可以不同于登录名，并且可以指定角色。
+// 角色只接受 user / admin 两种白名单值，默认 user。
+func (s *Service) CreateAccount(ctx context.Context, in CreateAccountInput) (*User, error) {
+	name, err := normalizeName(in.Name)
+	if err != nil {
+		return nil, err
+	}
+
+	username := strings.TrimSpace(in.Username)
+	if n := utf8.RuneCountInString(username); n < minUsernameLen || n > maxUsernameLen {
+		return nil, invalid("username", "username 长度必须在 3 到 32 之间")
+	}
+	if len(in.Password) < minPasswordLen {
+		return nil, invalid("password", "password 至少 8 位")
+	}
+	if len(in.Password) > maxPasswordLen {
+		return nil, invalid("password", "password 最长 72 字节")
+	}
+	role := in.Role
+	if role == "" {
+		role = RoleUser
+	}
+	if role != RoleUser && role != RoleAdmin {
+		return nil, invalid("role", "role 只支持 user、admin")
+	}
+
+	hash, err := bcrypt.GenerateFromPassword([]byte(in.Password), bcrypt.DefaultCost)
+	if err != nil {
+		return nil, fmt.Errorf("计算密码哈希: %w", err)
+	}
+	u, err := s.repo.CreateCredential(ctx, name, username, string(hash), role)
+	if err != nil {
+		return nil, err
+	}
+	s.cache.Set(ctx, u)
+	return u, nil
+}
+
+// UpdateRole 修改用户角色；version 必须和客户端手里的版本一致。
+// 角色取白名单值。鉴权中间件每次请求都会从库里读当前角色，
+// 所以这里改完，目标用户已签发的 token 在下一次请求就会按新角色鉴权。
+func (s *Service) UpdateRole(ctx context.Context, id int64, role string, version int64) (*User, error) {
+	if role != RoleUser && role != RoleAdmin {
+		return nil, invalid("role", "role 只支持 user、admin")
+	}
+	if version < 1 {
+		return nil, invalid("version", "version 必须大于 0")
+	}
+
+	u, err := s.repo.UpdateRole(ctx, id, role, version)
+	if err != nil {
+		s.cache.Delete(ctx, id)
+		return nil, err
+	}
+	// 和 Update 一样：成功后删缓存，让下一次读回源拿最新值，避免并发写乱序。
+	s.cache.Delete(ctx, id)
 	return u, nil
 }
 
@@ -133,7 +205,10 @@ func (s *Service) Update(ctx context.Context, id int64, name string, version int
 		s.cache.Delete(ctx, id)
 		return nil, err
 	}
-	s.cache.Set(ctx, u)
+	// 更新成功后删除缓存，让下一次读回源数据库拿最新值。
+	// 不直接 Set 新值：两个并发更新可能乱序写缓存，让旧版本覆盖新版本；
+	// 删除是幂等的，再配合 30s TTL 把不一致窗口缩到最小。
+	s.cache.Delete(ctx, id)
 	return u, nil
 }
 

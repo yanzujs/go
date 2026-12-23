@@ -1,17 +1,22 @@
 import { useCallback, useEffect, useState } from 'react'
-import { App, Button, Form, Input, Modal, Popconfirm, Space, Table } from 'antd'
+import { App, Button, Form, Input, Modal, Popconfirm, Select, Space, Table, Tag } from 'antd'
 import type { TableProps } from 'antd'
 import { PlusOutlined } from '@ant-design/icons'
 import dayjs from 'dayjs'
 import { ApiError, describeError, usersApi } from '../api'
+import { useAuth } from '../auth'
 import type { User } from '../types'
 
 interface FormValues {
   name: string
+  username?: string
+  password?: string
+  role?: User['role']
 }
 
 export default function UsersPage() {
   const { message } = App.useApp()
+  const { user: currentUser } = useAuth()
 
   const [rows, setRows] = useState<User[]>([])
   const [total, setTotal] = useState(0)
@@ -59,6 +64,7 @@ export default function UsersPage() {
   const openCreate = () => {
     setEditing(null)
     form.resetFields()
+    form.setFieldsValue({ role: 'user' })
     setOpen(true)
   }
 
@@ -83,7 +89,12 @@ export default function UsersPage() {
         await usersApi.update(editing.id, values.name, editing.version)
         message.success('已更新')
       } else {
-        await usersApi.create(values.name)
+        await usersApi.create({
+          name: values.name,
+          username: values.username ?? '',
+          password: values.password ?? '',
+          role: values.role ?? 'user',
+        })
         message.success('已创建')
       }
       setOpen(false)
@@ -111,10 +122,38 @@ export default function UsersPage() {
     }
   }
 
+  const changeRole = async (u: User, role: User['role']) => {
+    try {
+      await usersApi.updateRole(u.id, role, u.version)
+      message.success(role === 'admin' ? `已将「${u.name}」设为管理员` : `已将「${u.name}」设为普通用户`)
+      await reload()
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 409) {
+        message.warning(`数据已被他人修改（当前版本 ${e.currentVersion}），已刷新列表`)
+        await reload()
+      } else {
+        message.error(describeError(e))
+      }
+    }
+  }
+
   const columns: TableProps<User>['columns'] = [
-    { title: 'ID', dataIndex: 'id', width: 80, sorter: true },
+    { title: 'ID', dataIndex: 'id', width: 70, sorter: true },
     { title: '姓名', dataIndex: 'name', sorter: true },
-    { title: '版本', dataIndex: 'version', width: 80 },
+    {
+      title: '登录名',
+      dataIndex: 'username',
+      width: 140,
+      render: (v?: string) => v || '—',
+    },
+    {
+      title: '角色',
+      dataIndex: 'role',
+      width: 100,
+      render: (v: User['role']) =>
+        v === 'admin' ? <Tag color="gold">管理员</Tag> : <Tag>普通用户</Tag>,
+    },
+    { title: '版本', dataIndex: 'version', width: 70 },
     {
       title: '创建时间',
       dataIndex: 'created_at',
@@ -130,12 +169,32 @@ export default function UsersPage() {
     },
     {
       title: '操作',
-      width: 150,
+      width: 270,
       render: (_, u) => (
-        <Space>
+        <Space size={0}>
           <Button type="link" size="small" onClick={() => openEdit(u)}>
             编辑
           </Button>
+          {/* 不允许在界面上改自己的角色，避免管理员把自己锁在门外 */}
+          {u.id !== currentUser?.id && (
+            <Popconfirm
+              title={
+                u.role === 'admin'
+                  ? `将「${u.name}」降为普通用户？`
+                  : `将「${u.name}」设为管理员？`
+              }
+              description={
+                u.role === 'admin'
+                  ? '对方的管理接口权限会立即失效。'
+                  : '对方会立即获得管理权限。'
+              }
+              onConfirm={() => changeRole(u, u.role === 'admin' ? 'user' : 'admin')}
+            >
+              <Button type="link" size="small">
+                {u.role === 'admin' ? '降为用户' : '设为管理员'}
+              </Button>
+            </Popconfirm>
+          )}
           <Popconfirm title={`删除用户「${u.name}」？`} onConfirm={() => remove(u)}>
             <Button type="link" size="small" danger>
               删除
@@ -202,6 +261,45 @@ export default function UsersPage() {
           >
             <Input placeholder="例如：张三" />
           </Form.Item>
+
+          {!editing && (
+            <>
+              <Form.Item
+                name="username"
+                label="登录名"
+                rules={[
+                  { required: true, message: '请输入登录名' },
+                  { min: 3, max: 32, message: '登录名长度为 3–32 个字符' },
+                  { whitespace: true, message: '登录名不能为空白' },
+                ]}
+              >
+                <Input placeholder="登录用，3–32 个字符" autoComplete="off" />
+              </Form.Item>
+              <Form.Item
+                name="password"
+                label="初始密码"
+                rules={[
+                  { required: true, message: '请输入初始密码' },
+                  { min: 8, message: '密码至少 8 位' },
+                  { max: 72, message: '密码最长 72 个字符' },
+                ]}
+              >
+                <Input.Password placeholder="至少 8 位" autoComplete="new-password" />
+              </Form.Item>
+              <Form.Item
+                name="role"
+                label="角色"
+                rules={[{ required: true, message: '请选择角色' }]}
+              >
+                <Select
+                  options={[
+                    { value: 'user', label: '普通用户' },
+                    { value: 'admin', label: '管理员' },
+                  ]}
+                />
+              </Form.Item>
+            </>
+          )}
         </Form>
       </Modal>
     </>

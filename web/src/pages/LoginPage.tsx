@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { App, Button, Form, Input } from 'antd'
 import { LockOutlined, UserOutlined } from '@ant-design/icons'
-import { useLocation, useNavigate } from 'react-router-dom'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { authApi, describeError } from '../api'
 import { useAuth } from '../auth'
 import { takeAuthNotice } from '../session'
@@ -82,6 +82,10 @@ export default function LoginPage() {
             登录
           </Button>
         </Form>
+
+        <div className="login-foot">
+          还没有账号？<Link to="/register">注册一个</Link>
+        </div>
       </div>
     </div>
   )

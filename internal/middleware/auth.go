@@ -19,6 +19,9 @@ const CurrentUserKey = "current_user"
 // 不关心会话存在进程内、Redis 还是数据库里。
 type SessionChecker interface {
 	IsSessionActive(ctx context.Context, userID int64, sessionID string) (bool, error)
+	// CurrentRole 返回用户此刻在库里的角色。token 里的 role 只是签发时的快照，
+	// 授权要用这个值覆盖它，角色被修改后才能立即生效。
+	CurrentRole(ctx context.Context, userID int64) (string, error)
 }
 
 // RequireAuth 校验 Authorization: Bearer <token>。
@@ -52,6 +55,15 @@ func RequireAuth(tm *token.Manager, sessions SessionChecker) gin.HandlerFunc {
 			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "账号已在其他设备登录，请重新登录"})
 			return
 		}
+
+		// token 里的 role 是登录时的快照，可能已经过时（比如管理员被降权）。
+		// 授权必须以数据库里的当前角色为准；查不到角色按服务端故障处理（fail closed）。
+		role, err := sessions.CurrentRole(c.Request.Context(), claims.UserID)
+		if err != nil {
+			c.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{"error": "服务暂时不可用，请稍后重试"})
+			return
+		}
+		claims.Role = role
 
 		c.Set(CurrentUserKey, claims)
 		c.Next()

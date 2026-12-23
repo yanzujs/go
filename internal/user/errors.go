@@ -7,6 +7,7 @@ import "gindemo/internal/platform/apperr"
 var (
 	ErrNotFound = apperr.ErrNotFound
 	ErrConflict = apperr.ErrConflict
+	ErrInUse    = apperr.ErrInUse
 )
 
 type (

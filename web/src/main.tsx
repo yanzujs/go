@@ -9,6 +9,7 @@ import AppLayout from './App'
 import { AuthProvider, RequireAdmin, RequireAuth } from './auth'
 import { ThemeProvider, useTheme } from './theme'
 import LoginPage from './pages/LoginPage'
+import RegisterPage from './pages/RegisterPage'
 import UsersPage from './pages/UsersPage'
 import ProductsPage from './pages/ProductsPage'
 import OrdersPage from './pages/OrdersPage'
@@ -24,6 +25,7 @@ function ThemedRoot() {
           <AuthProvider>
             <Routes>
               <Route path="/login" element={<LoginPage />} />
+              <Route path="/register" element={<RegisterPage />} />
               <Route
                 element={
                   <RequireAuth>

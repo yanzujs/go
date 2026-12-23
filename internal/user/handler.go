@@ -32,6 +32,7 @@ func (h *Handler) RegisterAdmin(g *gin.RouterGroup) {
 	g.POST("/users/batch", h.createBatch)
 	g.GET("/users/:id", h.get)
 	g.PATCH("/users/:id", h.update)
+	g.PATCH("/users/:id/role", h.updateRole)
 	g.DELETE("/users/:id", h.delete)
 }
 
@@ -82,8 +83,13 @@ func (h *Handler) getCurrentUserInfo(c *gin.Context) {
 
 // createRequest 是 HTTP 入参，binding tag 留在这一层，
 // 领域模型 User 不需要知道"什么是 JSON 绑定"。
+// username/password/role 是可选的：都为空时走原来的"纯姓名记录"路径，
+// 要建可登录账号时填 username + password（role 可选，默认 user）。
 type createRequest struct {
-	Name string `json:"name" binding:"required"`
+	Name     string `json:"name" binding:"required"`
+	Username string `json:"username"`
+	Password string `json:"password"`
+	Role     string `json:"role"`
 }
 
 func (h *Handler) create(c *gin.Context) {
@@ -93,7 +99,20 @@ func (h *Handler) create(c *gin.Context) {
 		return
 	}
 
-	u, err := h.svc.Create(c.Request.Context(), req.Name)
+	var (
+		u   *User
+		err error
+	)
+	if req.Username == "" && req.Password == "" && req.Role == "" {
+		u, err = h.svc.Create(c.Request.Context(), req.Name)
+	} else {
+		u, err = h.svc.CreateAccount(c.Request.Context(), CreateAccountInput{
+			Name:     req.Name,
+			Username: req.Username,
+			Password: req.Password,
+			Role:     req.Role,
+		})
+	}
 	if err != nil {
 		httpx.RespondError(c, err)
 		return
@@ -131,6 +150,42 @@ func (h *Handler) update(c *gin.Context) {
 	}
 
 	u, err := h.svc.Update(c.Request.Context(), id, *req.Name, *req.Version)
+	if err != nil {
+		httpx.RespondError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, u)
+}
+
+type updateRoleRequest struct {
+	Role    *string `json:"role"`
+	Version *int64  `json:"version"`
+}
+
+// updateRole 允许管理员修改用户角色。它和改姓名的 PATCH /users/:id 分开，
+// 是为了让通用更新接口永远无法改角色（避免以后误放开提权入口）。
+func (h *Handler) updateRole(c *gin.Context) {
+	id, err := httpx.ParseID(c)
+	if err != nil {
+		httpx.RespondError(c, err)
+		return
+	}
+
+	var req updateRoleRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		httpx.RespondError(c, invalid("body", "请求体不是合法 JSON"))
+		return
+	}
+	if req.Role == nil {
+		httpx.RespondError(c, invalid("role", "role 不能为空"))
+		return
+	}
+	if req.Version == nil {
+		httpx.RespondError(c, invalid("version", "version 不能为空"))
+		return
+	}
+
+	u, err := h.svc.UpdateRole(c.Request.Context(), id, *req.Role, *req.Version)
 	if err != nil {
 		httpx.RespondError(c, err)
 		return

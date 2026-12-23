@@ -10,6 +10,7 @@ import (
 var (
 	ErrNotFound = apperr.ErrNotFound
 	ErrConflict = apperr.ErrConflict
+	ErrInUse    = apperr.ErrInUse
 )
 
 // 下单相关的领域错误，由 order 域在填库存时触发。

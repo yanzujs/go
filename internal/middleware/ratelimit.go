@@ -3,7 +3,6 @@ package middleware
 import (
 	"math"
 	"net/http"
-	"strconv"
 	"sync"
 	"time"
 
@@ -98,11 +97,7 @@ func (l *Limiter) Middleware() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		if !l.allow(c.ClientIP()) {
 			// 告诉客户端大概多久后再试：补一个令牌需要 1/perSecond 秒
-			retry := 1.0
-			if l.perSecond > 0 {
-				retry = 1 / l.perSecond
-			}
-			c.Header("Retry-After", strconv.Itoa(int(math.Ceil(retry))))
+			c.Header("Retry-After", retryAfterSeconds(l.perSecond))
 			c.AbortWithStatusJSON(http.StatusTooManyRequests, gin.H{"error": "请求过于频繁，请稍后再试"})
 			return
 		}
