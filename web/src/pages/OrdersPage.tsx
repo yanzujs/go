@@ -3,6 +3,7 @@ import {
   App,
   Button,
   Form,
+  Input,
   InputNumber,
   Modal,
   Popconfirm,
@@ -11,6 +12,7 @@ import {
   Spin,
   Table,
   Tag,
+  Timeline,
 } from 'antd'
 import type { TableProps } from 'antd'
 import { DeleteOutlined, PlusOutlined } from '@ant-design/icons'
@@ -28,8 +30,18 @@ const yuan = (cents: number) => `¥${(cents / 100).toFixed(2)}`
 
 const statusMeta: Record<OrderStatus, { color: string; text: string }> = {
   created: { color: 'blue', text: '待支付' },
-  paid: { color: 'green', text: '已支付' },
+  paid: { color: 'gold', text: '已支付' },
+  shipped: { color: 'cyan', text: '已发货' },
+  completed: { color: 'green', text: '已完成' },
   cancelled: { color: 'default', text: '已取消' },
+}
+
+const eventText: Record<string, string> = {
+  created: '创建订单',
+  paid: '支付成功',
+  shipped: '已发货',
+  completed: '确认收货',
+  cancelled: '取消订单',
 }
 
 export default function OrdersPage() {
@@ -52,6 +64,11 @@ export default function OrdersPage() {
   const [saving, setSaving] = useState(false)
   const [products, setProducts] = useState<Product[]>([])
   const [form] = Form.useForm<OrderFormValues>()
+
+  const [shipOpen, setShipOpen] = useState(false)
+  const [shipTarget, setShipTarget] = useState<Order | null>(null)
+  const [shipping, setShipping] = useState(false)
+  const [shipForm] = Form.useForm<{ tracking_no: string }>()
 
   // 幂等键：打开弹窗时生成一次，提交失败重试沿用同一个，
   // 成功后换新的。这样双击/网络重试在服务端只会落一张单。
@@ -79,6 +96,13 @@ export default function OrdersPage() {
     void reload()
   }, [reload])
 
+  const dropDetail = (id: number) =>
+    setDetails((prev) => {
+      const next = { ...prev }
+      delete next[id]
+      return next
+    })
+
   const loadDetail = async (id: number) => {
     setDetails((prev) => ({ ...prev, [id]: 'loading' }))
     try {
@@ -86,11 +110,7 @@ export default function OrdersPage() {
       setDetails((prev) => ({ ...prev, [id]: o }))
     } catch (e) {
       message.error(describeError(e))
-      setDetails((prev) => {
-        const next = { ...prev }
-        delete next[id]
-        return next
-      })
+      dropDetail(id)
     }
   }
 
@@ -140,14 +160,39 @@ export default function OrdersPage() {
     try {
       await action(id)
       message.success(done)
-      setDetails((prev) => {
-        const next = { ...prev }
-        delete next[id]
-        return next
-      })
+      dropDetail(id)
       await reload()
     } catch (e) {
       message.error(describeError(e))
+    }
+  }
+
+  const openShip = (o: Order) => {
+    setShipTarget(o)
+    shipForm.resetFields()
+    setShipOpen(true)
+  }
+
+  const submitShip = async () => {
+    if (!shipTarget) return
+    let values: { tracking_no: string }
+    try {
+      values = await shipForm.validateFields()
+    } catch {
+      return
+    }
+
+    setShipping(true)
+    try {
+      await ordersApi.ship(shipTarget.id, values.tracking_no)
+      message.success('已发货')
+      setShipOpen(false)
+      dropDetail(shipTarget.id)
+      await reload()
+    } catch (e) {
+      message.error(describeError(e))
+    } finally {
+      setShipping(false)
     }
   }
 
@@ -188,36 +233,65 @@ export default function OrdersPage() {
       },
     },
     {
+      title: '物流单号',
+      dataIndex: 'tracking_no',
+      width: 160,
+      render: (v: string | null) => v || '—',
+    },
+    {
       title: '创建时间',
       dataIndex: 'created_at',
       render: (v: string) => dayjs(v).format('YYYY-MM-DD HH:mm:ss'),
     },
     {
       title: '操作',
-      width: 160,
-      render: (_, o) =>
-        o.status === 'created' ? (
-          <Space size={0}>
-            <Button
-              type="link"
-              size="small"
-              onClick={() => changeStatus(o.id, ordersApi.pay, '已支付')}
-            >
-              支付
+      width: 170,
+      render: (_, o) => {
+        if (o.status === 'created') {
+          return (
+            <Space size={0}>
+              <Button
+                type="link"
+                size="small"
+                onClick={() => changeStatus(o.id, ordersApi.pay, '已支付')}
+              >
+                支付
+              </Button>
+              <Popconfirm
+                title={`取消订单 #${o.id}？`}
+                description="取消后商品库存会退回"
+                onConfirm={() => changeStatus(o.id, ordersApi.cancel, '已取消')}
+              >
+                <Button type="link" size="small" danger>
+                  取消
+                </Button>
+              </Popconfirm>
+            </Space>
+          )
+        }
+        if (o.status === 'paid') {
+          return isAdmin ? (
+            <Button type="link" size="small" onClick={() => openShip(o)}>
+              发货
             </Button>
+          ) : (
+            <Tag bordered={false}>待发货</Tag>
+          )
+        }
+        if (o.status === 'shipped') {
+          return (
             <Popconfirm
-              title={`取消订单 #${o.id}？`}
-              description="取消后商品库存会退回"
-              onConfirm={() => changeStatus(o.id, ordersApi.cancel, '已取消')}
+              title={`确认已收到订单 #${o.id} 的商品？`}
+              onConfirm={() => changeStatus(o.id, ordersApi.confirm, '已确认收货')}
             >
-              <Button type="link" size="small" danger>
-                取消
+              <Button type="link" size="small">
+                确认收货
               </Button>
             </Popconfirm>
-          </Space>
-        ) : (
-          <Tag bordered={false}>不可操作</Tag>
-        ),
+          )
+        }
+        return <Tag bordered={false}>不可操作</Tag>
+      },
     },
   ]
 
@@ -265,13 +339,28 @@ export default function OrdersPage() {
             const d = details[o.id]
             if (!d || d === 'loading') return <Spin size="small" />
             return (
-              <Table<OrderItem>
-                rowKey="product_id"
-                size="small"
-                pagination={false}
-                columns={itemColumns}
-                dataSource={d.items ?? []}
-              />
+              <>
+                <Table<OrderItem>
+                  rowKey="product_id"
+                  size="small"
+                  pagination={false}
+                  columns={itemColumns}
+                  dataSource={d.items ?? []}
+                />
+                {d.events && d.events.length > 0 && (
+                  <div style={{ marginTop: 14 }}>
+                    <strong>订单轨迹</strong>
+                    <Timeline
+                      style={{ marginTop: 10 }}
+                      items={d.events.map((e) => ({
+                        children: `${dayjs(e.created_at).format('YYYY-MM-DD HH:mm:ss')} · ${
+                          eventText[e.action] ?? e.action
+                        }${e.note ? ` · ${e.note}` : ''}`,
+                      }))}
+                    />
+                  </div>
+                )}
+              </>
             )
           },
           onExpand: (expanded, o) => {
@@ -366,6 +455,29 @@ export default function OrdersPage() {
               </>
             )}
           </Form.List>
+        </Form>
+      </Modal>
+
+      <Modal
+        title={shipTarget ? `订单 #${shipTarget.id} 发货` : '发货'}
+        open={shipOpen}
+        onOk={submitShip}
+        confirmLoading={shipping}
+        onCancel={() => setShipOpen(false)}
+        destroyOnHidden
+      >
+        <Form form={shipForm} layout="vertical">
+          <Form.Item
+            name="tracking_no"
+            label="物流单号"
+            rules={[
+              { required: true, message: '请输入物流单号' },
+              { whitespace: true, message: '物流单号不能为空白' },
+              { max: 64, message: '最多 64 个字符' },
+            ]}
+          >
+            <Input placeholder="例如：SF1234567890" />
+          </Form.Item>
         </Form>
       </Modal>
     </>

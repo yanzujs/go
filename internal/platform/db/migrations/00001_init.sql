@@ -2,70 +2,70 @@
 -- 初始基线：把项目最初的建表语句和后续补丁合并成一份可重复执行的 DDL。
 -- 已有的老库执行到这里时表已存在，CREATE TABLE IF NOT EXISTS 会跳过，
 -- 下面的 ALTER ... IF NOT EXISTS 负责把老表补到当前结构。
-CREATE TABLE IF NOT EXISTS users (
-	id                BIGSERIAL PRIMARY KEY,
-	name              TEXT NOT NULL,
-	username          TEXT,
-	password_hash     TEXT,
-	active_session_id TEXT,
-	role              TEXT NOT NULL DEFAULT 'user' CHECK (role IN ('user', 'admin')),
-	version           BIGINT NOT NULL DEFAULT 1,
-	created_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
-	updated_at        TIMESTAMPTZ NOT NULL DEFAULT now()
+create table if not exists users (
+	id                bigserial primary key,
+	name              text not null,
+	username          text,
+	password_hash     text,
+	active_session_id text,
+	role              text not null default 'user' check (role in ('user', 'admin')),
+	version           bigint not null default 1,
+	created_at        timestamptz not null default now(),
+	updated_at        timestamptz not null default now()
 );
 
-ALTER TABLE users ADD COLUMN IF NOT EXISTS username TEXT;
-ALTER TABLE users ADD COLUMN IF NOT EXISTS password_hash TEXT;
-ALTER TABLE users ADD COLUMN IF NOT EXISTS active_session_id TEXT;
-ALTER TABLE users ADD COLUMN IF NOT EXISTS role TEXT NOT NULL DEFAULT 'user' CHECK (role IN ('user', 'admin'));
-ALTER TABLE users ADD COLUMN IF NOT EXISTS version BIGINT NOT NULL DEFAULT 1;
-ALTER TABLE users ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT now();
-CREATE UNIQUE INDEX IF NOT EXISTS users_username_key ON users (username);
+alter table users add column if not exists username text;
+alter table users add column if not exists password_hash text;
+alter table users add column if not exists active_session_id text;
+alter table users add column if not exists role text not null default 'user' check (role in ('user', 'admin'));
+alter table users add column if not exists version bigint not null default 1;
+alter table users add column if not exists updated_at timestamptz not null default now();
+create unique index if not exists users_username_key on users (username);
 
-CREATE TABLE IF NOT EXISTS products (
-	id          BIGSERIAL PRIMARY KEY,
-	name        TEXT NOT NULL,
-	price_cents BIGINT NOT NULL CHECK (price_cents >= 0),
-	stock       INT NOT NULL CHECK (stock >= 0),
-	status      TEXT NOT NULL DEFAULT 'on_sale' CHECK (status IN ('on_sale', 'off_shelf')),
-	version     BIGINT NOT NULL DEFAULT 1,
-	created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
-	updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+create table if not exists products (
+	id          bigserial primary key,
+	name        text not null,
+	price_cents bigint not null check (price_cents >= 0),
+	stock       int not null check (stock >= 0),
+	status      text not null default 'on_sale' check (status in ('on_sale', 'off_shelf')),
+	version     bigint not null default 1,
+	created_at  timestamptz not null default now(),
+	updated_at  timestamptz not null default now()
 );
 
-CREATE TABLE IF NOT EXISTS orders (
-	id              BIGSERIAL PRIMARY KEY,
-	user_id         BIGINT NOT NULL REFERENCES users(id),
-	total_cents     BIGINT NOT NULL CHECK (total_cents >= 0),
-	status          TEXT NOT NULL DEFAULT 'created' CHECK (status IN ('created', 'paid', 'cancelled')),
-	idempotency_key TEXT,
-	created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
-	updated_at      TIMESTAMPTZ NOT NULL DEFAULT now()
+create table if not exists orders (
+	id              bigserial primary key,
+	user_id         bigint not null references users(id),
+	total_cents     bigint not null check (total_cents >= 0),
+	status          text not null default 'created' check (status in ('created', 'paid', 'cancelled')),
+	idempotency_key text,
+	created_at      timestamptz not null default now(),
+	updated_at      timestamptz not null default now()
 );
 
-CREATE TABLE IF NOT EXISTS order_items (
-	id               BIGSERIAL PRIMARY KEY,
-	order_id         BIGINT NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
-	product_id       BIGINT NOT NULL REFERENCES products(id),
-	product_name     TEXT NOT NULL,
-	unit_price_cents BIGINT NOT NULL CHECK (unit_price_cents >= 0),
-	quantity         INT NOT NULL CHECK (quantity > 0)
+create table if not exists order_items (
+	id               bigserial primary key,
+	order_id         bigint not null references orders(id) on delete cascade,
+	product_id       bigint not null references products(id),
+	product_name     text not null,
+	unit_price_cents bigint not null check (unit_price_cents >= 0),
+	quantity         int not null check (quantity > 0)
 );
 
-CREATE INDEX IF NOT EXISTS order_items_order_id_idx ON order_items(order_id);
-CREATE INDEX IF NOT EXISTS orders_user_id_idx ON orders(user_id);
+create index if not exists order_items_order_id_idx on order_items(order_id);
+create index if not exists orders_user_id_idx on orders(user_id);
 
 -- 老库的 orders.status 约束可能只有 ('created','cancelled')，重建为完整状态机。
-ALTER TABLE orders ADD COLUMN IF NOT EXISTS idempotency_key TEXT;
-ALTER TABLE orders DROP CONSTRAINT IF EXISTS orders_status_check;
-ALTER TABLE orders ADD CONSTRAINT orders_status_check
-	CHECK (status IN ('created', 'paid', 'cancelled'));
+alter table orders add column if not exists idempotency_key text;
+alter table orders drop constraint if exists orders_status_check;
+alter table orders add constraint orders_status_check
+	check (status in ('created', 'paid', 'cancelled'));
 
-CREATE UNIQUE INDEX IF NOT EXISTS orders_idempotency_key_key
-	ON orders (user_id, idempotency_key);
+create unique index if not exists orders_idempotency_key_key
+	on orders (user_id, idempotency_key);
 
 -- +goose Down
-DROP TABLE IF EXISTS order_items;
-DROP TABLE IF EXISTS orders;
-DROP TABLE IF EXISTS products;
-DROP TABLE IF EXISTS users;
+drop table if exists order_items;
+drop table if exists orders;
+drop table if exists products;
+drop table if exists users;

@@ -204,6 +204,7 @@ func main() {
 	users.RegisterAdmin(admin)
 	products.RegisterAdmin(admin)
 	categories.RegisterAdmin(admin)
+	orders.RegisterAdmin(admin)
 
 	r.GET("/health", health(pool)) // 基础设施探针，不属于任何业务域，留在 main
 

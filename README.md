@@ -26,7 +26,7 @@ internal/
   user/                     用户 CRUD、注册登录、账号创建、角色修改、缓存
   product/                  商品 CRUD、分页搜索、乐观锁、原子扣/回补库存
   category/                 商品分类 CRUD、乐观锁、按名称搜索
-  order/                    订单创建/查询/支付/取消、事务、幂等键、状态机
+  order/                    订单创建/查询/支付/取消/发货/确认收货、事务、幂等键、状态机、操作轨迹
   middleware/               RequestID、访问日志、超时、API Key、鉴权、RBAC、限流
   platform/                 apperr 错误类型、httpx 错误→HTTP 映射、token、page、
                             db（事务/迁移）、sqlutil
@@ -149,6 +149,8 @@ Go 服务只提供 API，不托管 `web/dist` 静态文件；生产环境请用 
 | `GET /api/orders`、`GET /api/orders/:id` | 登录 | 普通用户只能看自己的订单；管理员可看全部并按 `user_id` 过滤 |
 | `POST /api/orders` | 登录 | `{user_id?, items:[{product_id, quantity}]}`；普通用户忽略 body 的 `user_id`，强制为本人；管理员可替指定用户下单 |
 | `POST /api/orders/:id/pay`、`POST /api/orders/:id/cancel` | 登录 | `created → paid` / `created → cancelled`；普通用户只能操作自己的订单，越权 403 |
+| `POST /api/orders/:id/ship` | 管理员 | `{tracking_no}`；`paid → shipped`，记录物流单号与发货时间；重复发货/状态不符 409 |
+| `POST /api/orders/:id/confirm` | 登录（订单本人或管理员） | `shipped → completed`，记录完成时间；未发货确认 409，他人订单 403 |
 | `GET /health` | 公开 | 数据库健康检查 |
 
 补充：
@@ -163,10 +165,12 @@ Go 服务只提供 API，不托管 `web/dist` 静态文件；生产环境请用 
 - `users`：`id, name, username(唯一,可空), password_hash, active_session_id, role(user/admin), version, created_at, updated_at`
 - `categories`：`id, name(唯一), version, created_at, updated_at`
 - `products`：`id, name, price_cents, stock, status(on_sale/off_shelf), category_id(可空, 外键→categories), version, created_at, updated_at`
-- `orders`：`id, user_id, total_cents, status(created/paid/cancelled), idempotency_key, created_at, updated_at`；
+- `orders`：`id, user_id, total_cents, status(created/paid/shipped/completed/cancelled), idempotency_key, tracking_no, shipped_at, completed_at, created_at, updated_at`；
   唯一索引 `(user_id, idempotency_key)`
 - `order_items`：`id, order_id, product_id, product_name, unit_price_cents, quantity`
   （保存下单时的商品名/单价快照，之后改价改名不影响历史订单）
+- `order_events`：`id, order_id, action(created/paid/shipped/completed/cancelled), actor_user_id, note, created_at`
+  （订单操作轨迹；`GET /api/orders/:id` 的 `events` 字段按时间顺序返回）
 
 ## 设计说明
 
@@ -190,6 +194,16 @@ Go 服务只提供 API，不托管 `web/dist` 静态文件；生产环境请用 
   任何一步失败全部回滚；取消订单在同一事务里改状态并按同一顺序回补库存。
 - 订单状态用带 `WHERE status = $from` 的条件 UPDATE 翻转，并发取消只有一个成功。
 - 幂等键靠 `(user_id, idempotency_key)` 唯一索引兜底；并发同键时事务回滚后读回已落库的那一单。
+
+### 订单履约
+
+- 状态机：`created → paid → shipped → completed`，`created` 也可以直接 `→ cancelled`；其他状态不能取消。
+- `POST /api/orders/:id/ship` 只有管理员能调，要求 `paid` 状态并填写 `tracking_no`（≤64 字符）；同一事务里改状态、
+  写 `tracking_no / shipped_at` 并插入一条 `shipped` 轨迹，写轨迹失败会整体回滚。
+- `POST /api/orders/:id/confirm` 由订单本人确认收货（管理员可代为确认），只接受 `shipped` 状态，写入 `completed_at` 和轨迹。
+- 创建、支付、取消、发货、确认收货都会各写一条 `order_events`，记录操作人和备注（发货备注为快递单号）；
+  订单详情 `GET /api/orders/:id` 的 `events` 字段返回完整轨迹。迁移 `00003_order_fulfillment.sql` 会给老订单补上可推断的历史事件。
+- 状态变更都使用带 `WHERE status = ...` 的条件 UPDATE，重复支付、重复发货、重复确认都会返回 409，不会重复写轨迹或重复扣库存。
 
 ### 商品分类
 
@@ -233,7 +247,7 @@ Go 服务只提供 API，不托管 `web/dist` 静态文件；生产环境请用 
   高安全场景请只在服务端到服务端之间使用 API Key，并配合 HTTPS、网关鉴权。
 - 用户缓存是 cache-aside + TTL；跨实例、跨请求的极端并发下仍可能有最长约 30 秒的脏读窗口，需要更强一致请直接读库。
 - 幂等键只记录下单成功的结果，没有实现"请求进行中"的占位锁；并发同键由唯一索引回滚兜底，调用方仍应使用相同 key 重试。
-- 订单状态机目前只有 `created → paid | cancelled`，已支付订单不支持取消/退款。
+- 订单状态机为 `created → paid → shipped → completed`（created 也可直接 cancelled）；已支付订单不支持取消/退款。
 - 管理员可以在 API 上修改自己的角色（管理界面刻意隐藏了这一操作，避免把自己锁在门外）。
 - 当前前端在登录时把用户资料缓存在 localStorage；若角色被别的管理员修改，后端权限立即生效，
   但界面菜单要等下一次刷新（`GET /api/users/me`）才会同步。

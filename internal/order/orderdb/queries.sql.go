@@ -9,9 +9,36 @@ import (
 	"context"
 )
 
+const completeOrder = `-- name: CompleteOrder :one
+update orders
+set status = 'completed',
+	completed_at = now(),
+	updated_at = now()
+where id = $1 and status = 'shipped'
+returning id, user_id, total_cents, status, idempotency_key, created_at, updated_at, tracking_no, shipped_at, completed_at
+`
+
+func (q *Queries) CompleteOrder(ctx context.Context, id int64) (Order, error) {
+	row := q.db.QueryRow(ctx, completeOrder, id)
+	var i Order
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.TotalCents,
+		&i.Status,
+		&i.IdempotencyKey,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.TrackingNo,
+		&i.ShippedAt,
+		&i.CompletedAt,
+	)
+	return i, err
+}
+
 const countOrders = `-- name: CountOrders :one
-SELECT COUNT(*) FROM orders
-WHERE ($1::bigint = 0 OR user_id = $1::bigint)
+select count(*) from orders
+where ($1::bigint = 0 or user_id = $1::bigint)
 `
 
 func (q *Queries) CountOrders(ctx context.Context, userID int64) (int64, error) {
@@ -22,10 +49,10 @@ func (q *Queries) CountOrders(ctx context.Context, userID int64) (int64, error) 
 }
 
 const createOrder = `-- name: CreateOrder :one
-INSERT INTO orders (user_id, total_cents, idempotency_key)
-VALUES ($1, $2, $3)
-ON CONFLICT (user_id, idempotency_key) DO NOTHING
-RETURNING id, user_id, total_cents, status, idempotency_key, created_at, updated_at
+insert into orders (user_id, total_cents, idempotency_key)
+values ($1, $2, $3)
+on conflict (user_id, idempotency_key) do nothing
+returning id, user_id, total_cents, status, idempotency_key, created_at, updated_at, tracking_no, shipped_at, completed_at
 `
 
 type CreateOrderParams struct {
@@ -45,13 +72,16 @@ func (q *Queries) CreateOrder(ctx context.Context, arg CreateOrderParams) (Order
 		&i.IdempotencyKey,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.TrackingNo,
+		&i.ShippedAt,
+		&i.CompletedAt,
 	)
 	return i, err
 }
 
 const getOrder = `-- name: GetOrder :one
-SELECT id, user_id, total_cents, status, idempotency_key, created_at, updated_at FROM orders
-WHERE id = $1
+select id, user_id, total_cents, status, idempotency_key, created_at, updated_at, tracking_no, shipped_at, completed_at from orders
+where id = $1
 `
 
 func (q *Queries) GetOrder(ctx context.Context, id int64) (Order, error) {
@@ -65,13 +95,50 @@ func (q *Queries) GetOrder(ctx context.Context, id int64) (Order, error) {
 		&i.IdempotencyKey,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.TrackingNo,
+		&i.ShippedAt,
+		&i.CompletedAt,
 	)
 	return i, err
 }
 
+const getOrderEvents = `-- name: GetOrderEvents :many
+select id, order_id, action, actor_user_id, note, created_at
+from order_events
+where order_id = $1
+order by id
+`
+
+func (q *Queries) GetOrderEvents(ctx context.Context, orderID int64) ([]OrderEvent, error) {
+	rows, err := q.db.Query(ctx, getOrderEvents, orderID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []OrderEvent{}
+	for rows.Next() {
+		var i OrderEvent
+		if err := rows.Scan(
+			&i.ID,
+			&i.OrderID,
+			&i.Action,
+			&i.ActorUserID,
+			&i.Note,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const getOrderIDByIdempotencyKey = `-- name: GetOrderIDByIdempotencyKey :one
-SELECT id FROM orders
-WHERE user_id = $1 AND idempotency_key = $2::text
+select id from orders
+where user_id = $1 and idempotency_key = $2::text
 `
 
 type GetOrderIDByIdempotencyKeyParams struct {
@@ -87,10 +154,10 @@ func (q *Queries) GetOrderIDByIdempotencyKey(ctx context.Context, arg GetOrderID
 }
 
 const getOrderItems = `-- name: GetOrderItems :many
-SELECT product_id, product_name, unit_price_cents, quantity
-FROM order_items
-WHERE order_id = $1
-ORDER BY id
+select product_id, product_name, unit_price_cents, quantity
+from order_items
+where order_id = $1
+order by id
 `
 
 type GetOrderItemsRow struct {
@@ -126,8 +193,8 @@ func (q *Queries) GetOrderItems(ctx context.Context, orderID int64) ([]GetOrderI
 }
 
 const getOrderStatus = `-- name: GetOrderStatus :one
-SELECT status FROM orders
-WHERE id = $1
+select status from orders
+where id = $1
 `
 
 func (q *Queries) GetOrderStatus(ctx context.Context, id int64) (string, error) {
@@ -137,9 +204,31 @@ func (q *Queries) GetOrderStatus(ctx context.Context, id int64) (string, error) 
 	return status, err
 }
 
+const insertOrderEvent = `-- name: InsertOrderEvent :exec
+insert into order_events (order_id, action, actor_user_id, note)
+values ($1, $2::text, $3, $4::text)
+`
+
+type InsertOrderEventParams struct {
+	OrderID     int64
+	Action      string
+	ActorUserID *int64
+	Note        string
+}
+
+func (q *Queries) InsertOrderEvent(ctx context.Context, arg InsertOrderEventParams) error {
+	_, err := q.db.Exec(ctx, insertOrderEvent,
+		arg.OrderID,
+		arg.Action,
+		arg.ActorUserID,
+		arg.Note,
+	)
+	return err
+}
+
 const insertOrderItem = `-- name: InsertOrderItem :exec
-INSERT INTO order_items (order_id, product_id, product_name, unit_price_cents, quantity)
-VALUES ($1, $2, $3, $4::bigint, $5::integer)
+insert into order_items (order_id, product_id, product_name, unit_price_cents, quantity)
+values ($1, $2, $3, $4::bigint, $5::integer)
 `
 
 type InsertOrderItemParams struct {
@@ -162,21 +251,21 @@ func (q *Queries) InsertOrderItem(ctx context.Context, arg InsertOrderItemParams
 }
 
 const listOrders = `-- name: ListOrders :many
-SELECT id, user_id, total_cents, status, idempotency_key, created_at, updated_at FROM orders
-WHERE ($1::bigint = 0 OR user_id = $1::bigint)
-ORDER BY
-	CASE WHEN $2::text = 'id' AND $3::text = 'asc' THEN id END ASC,
-	CASE WHEN $2::text = 'id' AND $3::text = 'desc' THEN id END DESC,
-	CASE WHEN $2::text = 'total_cents' AND $3::text = 'asc' THEN total_cents END ASC,
-	CASE WHEN $2::text = 'total_cents' AND $3::text = 'desc' THEN total_cents END DESC,
-	CASE WHEN $2::text = 'status' AND $3::text = 'asc' THEN status END ASC,
-	CASE WHEN $2::text = 'status' AND $3::text = 'desc' THEN status END DESC,
-	CASE WHEN $2::text = 'created_at' AND $3::text = 'asc' THEN created_at END ASC,
-	CASE WHEN $2::text = 'created_at' AND $3::text = 'desc' THEN created_at END DESC,
-	CASE WHEN $2::text = 'updated_at' AND $3::text = 'asc' THEN updated_at END ASC,
-	CASE WHEN $2::text = 'updated_at' AND $3::text = 'desc' THEN updated_at END DESC,
-	id ASC
-LIMIT $5::bigint OFFSET $4::bigint
+select id, user_id, total_cents, status, idempotency_key, created_at, updated_at, tracking_no, shipped_at, completed_at from orders
+where ($1::bigint = 0 or user_id = $1::bigint)
+order by
+	case when $2::text = 'id' and $3::text = 'asc' then id end asc,
+	case when $2::text = 'id' and $3::text = 'desc' then id end desc,
+	case when $2::text = 'total_cents' and $3::text = 'asc' then total_cents end asc,
+	case when $2::text = 'total_cents' and $3::text = 'desc' then total_cents end desc,
+	case when $2::text = 'status' and $3::text = 'asc' then status end asc,
+	case when $2::text = 'status' and $3::text = 'desc' then status end desc,
+	case when $2::text = 'created_at' and $3::text = 'asc' then created_at end asc,
+	case when $2::text = 'created_at' and $3::text = 'desc' then created_at end desc,
+	case when $2::text = 'updated_at' and $3::text = 'asc' then updated_at end asc,
+	case when $2::text = 'updated_at' and $3::text = 'desc' then updated_at end desc,
+	id asc
+limit $5::bigint offset $4::bigint
 `
 
 type ListOrdersParams struct {
@@ -210,6 +299,9 @@ func (q *Queries) ListOrders(ctx context.Context, arg ListOrdersParams) ([]Order
 			&i.IdempotencyKey,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.TrackingNo,
+			&i.ShippedAt,
+			&i.CompletedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -221,11 +313,44 @@ func (q *Queries) ListOrders(ctx context.Context, arg ListOrdersParams) ([]Order
 	return items, nil
 }
 
+const shipOrder = `-- name: ShipOrder :one
+update orders
+set status = 'shipped',
+	tracking_no = $1::text,
+	shipped_at = now(),
+	updated_at = now()
+where id = $2 and status = 'paid'
+returning id, user_id, total_cents, status, idempotency_key, created_at, updated_at, tracking_no, shipped_at, completed_at
+`
+
+type ShipOrderParams struct {
+	TrackingNo string
+	ID         int64
+}
+
+func (q *Queries) ShipOrder(ctx context.Context, arg ShipOrderParams) (Order, error) {
+	row := q.db.QueryRow(ctx, shipOrder, arg.TrackingNo, arg.ID)
+	var i Order
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.TotalCents,
+		&i.Status,
+		&i.IdempotencyKey,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.TrackingNo,
+		&i.ShippedAt,
+		&i.CompletedAt,
+	)
+	return i, err
+}
+
 const updateOrderStatus = `-- name: UpdateOrderStatus :one
-UPDATE orders
-SET status = $1, updated_at = now()
-WHERE id = $2 AND status = $3
-RETURNING id, user_id, total_cents, status, idempotency_key, created_at, updated_at
+update orders
+set status = $1, updated_at = now()
+where id = $2 and status = $3
+returning id, user_id, total_cents, status, idempotency_key, created_at, updated_at, tracking_no, shipped_at, completed_at
 `
 
 type UpdateOrderStatusParams struct {
@@ -245,6 +370,9 @@ func (q *Queries) UpdateOrderStatus(ctx context.Context, arg UpdateOrderStatusPa
 		&i.IdempotencyKey,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.TrackingNo,
+		&i.ShippedAt,
+		&i.CompletedAt,
 	)
 	return i, err
 }

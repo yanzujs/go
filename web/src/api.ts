@@ -174,4 +174,12 @@ export const ordersApi = {
     }),
   pay: (id: number) => request<Order>(`/api/orders/${id}/pay`, { method: 'POST' }),
   cancel: (id: number) => request<Order>(`/api/orders/${id}/cancel`, { method: 'POST' }),
+  // 管理员发货，必须带物流单号
+  ship: (id: number, trackingNo: string) =>
+    request<Order>(`/api/orders/${id}/ship`, {
+      method: 'POST',
+      body: JSON.stringify({ tracking_no: trackingNo }),
+    }),
+  // 买家确认收货（管理员也可代为确认）
+  confirm: (id: number) => request<Order>(`/api/orders/${id}/confirm`, { method: 'POST' }),
 }

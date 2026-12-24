@@ -10,8 +10,8 @@ import (
 )
 
 const countLoginAdmins = `-- name: CountLoginAdmins :one
-SELECT COUNT(*) FROM users
-WHERE role = 'admin' AND username IS NOT NULL AND password_hash IS NOT NULL
+select count(*) from users
+where role = 'admin' and username is not null and password_hash is not null
 `
 
 func (q *Queries) CountLoginAdmins(ctx context.Context) (int64, error) {
@@ -22,8 +22,8 @@ func (q *Queries) CountLoginAdmins(ctx context.Context) (int64, error) {
 }
 
 const countUsers = `-- name: CountUsers :one
-SELECT COUNT(*) FROM users
-WHERE name ILIKE $1::text ESCAPE '\'
+select count(*) from users
+where name ilike $1::text escape '\'
 `
 
 func (q *Queries) CountUsers(ctx context.Context, pattern string) (int64, error) {
@@ -34,9 +34,9 @@ func (q *Queries) CountUsers(ctx context.Context, pattern string) (int64, error)
 }
 
 const createCredentialUser = `-- name: CreateCredentialUser :one
-INSERT INTO users (name, username, password_hash, role)
-VALUES ($1::text, $2::text, $3::text, $4::text)
-RETURNING id, name, username, password_hash, active_session_id, role, version, created_at, updated_at
+insert into users (name, username, password_hash, role)
+values ($1::text, $2::text, $3::text, $4::text)
+returning id, name, username, password_hash, active_session_id, role, version, created_at, updated_at
 `
 
 type CreateCredentialUserParams struct {
@@ -69,9 +69,9 @@ func (q *Queries) CreateCredentialUser(ctx context.Context, arg CreateCredential
 }
 
 const createUser = `-- name: CreateUser :one
-INSERT INTO users (name)
-VALUES ($1)
-RETURNING id, name, username, password_hash, active_session_id, role, version, created_at, updated_at
+insert into users (name)
+values ($1)
+returning id, name, username, password_hash, active_session_id, role, version, created_at, updated_at
 `
 
 func (q *Queries) CreateUser(ctx context.Context, name string) (User, error) {
@@ -92,8 +92,8 @@ func (q *Queries) CreateUser(ctx context.Context, name string) (User, error) {
 }
 
 const deleteUser = `-- name: DeleteUser :execrows
-DELETE FROM users
-WHERE id = $1
+delete from users
+where id = $1
 `
 
 func (q *Queries) DeleteUser(ctx context.Context, id int64) (int64, error) {
@@ -105,9 +105,9 @@ func (q *Queries) DeleteUser(ctx context.Context, id int64) (int64, error) {
 }
 
 const ensureRole = `-- name: EnsureRole :execrows
-UPDATE users
-SET role = $1
-WHERE username = $2::text
+update users
+set role = $1
+where username = $2::text
 `
 
 type EnsureRoleParams struct {
@@ -124,8 +124,8 @@ func (q *Queries) EnsureRole(ctx context.Context, arg EnsureRoleParams) (int64, 
 }
 
 const getUser = `-- name: GetUser :one
-SELECT id, name, username, password_hash, active_session_id, role, version, created_at, updated_at FROM users
-WHERE id = $1
+select id, name, username, password_hash, active_session_id, role, version, created_at, updated_at from users
+where id = $1
 `
 
 func (q *Queries) GetUser(ctx context.Context, id int64) (User, error) {
@@ -146,8 +146,8 @@ func (q *Queries) GetUser(ctx context.Context, id int64) (User, error) {
 }
 
 const getUserByUsername = `-- name: GetUserByUsername :one
-SELECT id, name, username, password_hash, active_session_id, role, version, created_at, updated_at FROM users
-WHERE username = $1::text
+select id, name, username, password_hash, active_session_id, role, version, created_at, updated_at from users
+where username = $1::text
 `
 
 func (q *Queries) GetUserByUsername(ctx context.Context, username string) (User, error) {
@@ -168,8 +168,8 @@ func (q *Queries) GetUserByUsername(ctx context.Context, username string) (User,
 }
 
 const getUserRole = `-- name: GetUserRole :one
-SELECT role FROM users
-WHERE id = $1
+select role from users
+where id = $1
 `
 
 func (q *Queries) GetUserRole(ctx context.Context, id int64) (string, error) {
@@ -180,8 +180,8 @@ func (q *Queries) GetUserRole(ctx context.Context, id int64) (string, error) {
 }
 
 const getUserVersion = `-- name: GetUserVersion :one
-SELECT version FROM users
-WHERE id = $1
+select version from users
+where id = $1
 `
 
 func (q *Queries) GetUserVersion(ctx context.Context, id int64) (int64, error) {
@@ -192,9 +192,9 @@ func (q *Queries) GetUserVersion(ctx context.Context, id int64) (int64, error) {
 }
 
 const isSessionActive = `-- name: IsSessionActive :one
-SELECT EXISTS (
-	SELECT 1 FROM users
-	WHERE id = $1 AND active_session_id = $2::text
+select exists (
+	select 1 from users
+	where id = $1 and active_session_id = $2::text
 )
 `
 
@@ -211,19 +211,19 @@ func (q *Queries) IsSessionActive(ctx context.Context, arg IsSessionActiveParams
 }
 
 const listUsers = `-- name: ListUsers :many
-SELECT id, name, username, password_hash, active_session_id, role, version, created_at, updated_at FROM users
-WHERE name ILIKE $1::text ESCAPE '\'
-ORDER BY
-	CASE WHEN $2::text = 'id' AND $3::text = 'asc' THEN id END ASC,
-	CASE WHEN $2::text = 'id' AND $3::text = 'desc' THEN id END DESC,
-	CASE WHEN $2::text = 'name' AND $3::text = 'asc' THEN name END ASC,
-	CASE WHEN $2::text = 'name' AND $3::text = 'desc' THEN name END DESC,
-	CASE WHEN $2::text = 'created_at' AND $3::text = 'asc' THEN created_at END ASC,
-	CASE WHEN $2::text = 'created_at' AND $3::text = 'desc' THEN created_at END DESC,
-	CASE WHEN $2::text = 'updated_at' AND $3::text = 'asc' THEN updated_at END ASC,
-	CASE WHEN $2::text = 'updated_at' AND $3::text = 'desc' THEN updated_at END DESC,
-	id ASC
-LIMIT $5::bigint OFFSET $4::bigint
+select id, name, username, password_hash, active_session_id, role, version, created_at, updated_at from users
+where name ilike $1::text escape '\'
+order by
+	case when $2::text = 'id' and $3::text = 'asc' then id end asc,
+	case when $2::text = 'id' and $3::text = 'desc' then id end desc,
+	case when $2::text = 'name' and $3::text = 'asc' then name end asc,
+	case when $2::text = 'name' and $3::text = 'desc' then name end desc,
+	case when $2::text = 'created_at' and $3::text = 'asc' then created_at end asc,
+	case when $2::text = 'created_at' and $3::text = 'desc' then created_at end desc,
+	case when $2::text = 'updated_at' and $3::text = 'asc' then updated_at end asc,
+	case when $2::text = 'updated_at' and $3::text = 'desc' then updated_at end desc,
+	id asc
+limit $5::bigint offset $4::bigint
 `
 
 type ListUsersParams struct {
@@ -271,9 +271,9 @@ func (q *Queries) ListUsers(ctx context.Context, arg ListUsersParams) ([]User, e
 }
 
 const setActiveSession = `-- name: SetActiveSession :execrows
-UPDATE users
-SET active_session_id = $1::text
-WHERE id = $2
+update users
+set active_session_id = $1::text
+where id = $2
 `
 
 type SetActiveSessionParams struct {
@@ -290,10 +290,10 @@ func (q *Queries) SetActiveSession(ctx context.Context, arg SetActiveSessionPara
 }
 
 const updateUser = `-- name: UpdateUser :one
-UPDATE users
-SET name = $1, version = version + 1, updated_at = now()
-WHERE id = $2 AND version = $3
-RETURNING id, name, username, password_hash, active_session_id, role, version, created_at, updated_at
+update users
+set name = $1, version = version + 1, updated_at = now()
+where id = $2 and version = $3
+returning id, name, username, password_hash, active_session_id, role, version, created_at, updated_at
 `
 
 type UpdateUserParams struct {
@@ -320,10 +320,10 @@ func (q *Queries) UpdateUser(ctx context.Context, arg UpdateUserParams) (User, e
 }
 
 const updateUserRole = `-- name: UpdateUserRole :one
-UPDATE users
-SET role = $1::text, version = version + 1, updated_at = now()
-WHERE id = $2 AND version = $3
-RETURNING id, name, username, password_hash, active_session_id, role, version, created_at, updated_at
+update users
+set role = $1::text, version = version + 1, updated_at = now()
+where id = $2 and version = $3
+returning id, name, username, password_hash, active_session_id, role, version, created_at, updated_at
 `
 
 type UpdateUserRoleParams struct {
@@ -350,9 +350,9 @@ func (q *Queries) UpdateUserRole(ctx context.Context, arg UpdateUserRoleParams) 
 }
 
 const upsertCredential = `-- name: UpsertCredential :execrows
-INSERT INTO users (name, username, password_hash, role)
-VALUES ($1::text, $2::text, $3::text, $4::text)
-ON CONFLICT (username) DO NOTHING
+insert into users (name, username, password_hash, role)
+values ($1::text, $2::text, $3::text, $4::text)
+on conflict (username) do nothing
 `
 
 type UpsertCredentialParams struct {

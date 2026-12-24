@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"gindemo/internal/order/orderdb"
 	"gindemo/internal/platform/db"
@@ -27,13 +29,26 @@ func NewRepo(q db.Querier) *Repo {
 
 func orderFromRow(o orderdb.Order) *Order {
 	return &Order{
-		ID:         o.ID,
-		UserID:     o.UserID,
-		TotalCents: o.TotalCents,
-		Status:     o.Status,
-		CreatedAt:  o.CreatedAt,
-		UpdatedAt:  o.UpdatedAt,
+		ID:          o.ID,
+		UserID:      o.UserID,
+		TotalCents:  o.TotalCents,
+		Status:      o.Status,
+		TrackingNo:  o.TrackingNo,
+		ShippedAt:   nullableTime(o.ShippedAt),
+		CompletedAt: nullableTime(o.CompletedAt),
+		CreatedAt:   o.CreatedAt,
+		UpdatedAt:   o.UpdatedAt,
 	}
+}
+
+// nullableTime 把 sqlc 为可空 timestamptz 生成的 pgtype.Timestamptz 转成 *time.Time，
+// 领域模型对 HTTP 输出 null 或时间字符串。
+func nullableTime(t pgtype.Timestamptz) *time.Time {
+	if !t.Valid {
+		return nil
+	}
+	v := t.Time
+	return &v
 }
 
 func ordersFromRows(rows []orderdb.Order) []Order {
@@ -42,6 +57,20 @@ func ordersFromRows(rows []orderdb.Order) []Order {
 		orders = append(orders, *orderFromRow(row))
 	}
 	return orders
+}
+
+func eventsFromRows(rows []orderdb.OrderEvent) []OrderEvent {
+	events := make([]OrderEvent, 0, len(rows))
+	for _, row := range rows {
+		events = append(events, OrderEvent{
+			ID:          row.ID,
+			Action:      row.Action,
+			ActorUserID: row.ActorUserID,
+			Note:        row.Note,
+			CreatedAt:   row.CreatedAt,
+		})
+	}
+	return events
 }
 
 func itemsFromRows(rows []orderdb.GetOrderItemsRow) []Item {
@@ -63,7 +92,7 @@ func itemsFromRows(rows []orderdb.GetOrderItemsRow) []Item {
 // idempotencyKey 为空表示不做幂等；非空时靠唯一索引去重：
 // ON CONFLICT DO NOTHING 不会写第二张单，RETURNING 也就没有行，
 // 于是返回 errDuplicateKey 让事务回滚——刚扣掉的库存会跟着退回去。
-func (r *Repo) Create(ctx context.Context, userID int64, items []Item, idempotencyKey string) (*Order, error) {
+func (r *Repo) Create(ctx context.Context, userID int64, items []Item, idempotencyKey string, actorID int64) (*Order, error) {
 	var total int64
 	for _, it := range items {
 		total += it.UnitPriceCents * int64(it.Quantity)
@@ -105,6 +134,13 @@ func (r *Repo) Create(ctx context.Context, userID int64, items []Item, idempoten
 		}
 	}
 
+	if actorID < 1 {
+		actorID = userID
+	}
+	if err := r.AddEvent(ctx, o.ID, StatusCreated, actorID, ""); err != nil {
+		return nil, err
+	}
+
 	o.Items = items
 	return o, nil
 }
@@ -122,9 +158,14 @@ func (r *Repo) Get(ctx context.Context, id int64) (*Order, error) {
 	if err != nil {
 		return nil, fmt.Errorf("查询订单 %d 明细: %w", id, err)
 	}
+	eventRows, err := r.q.GetOrderEvents(ctx, id)
+	if err != nil {
+		return nil, fmt.Errorf("查询订单 %d 轨迹: %w", id, err)
+	}
 
 	o := orderFromRow(row)
 	o.Items = itemsFromRows(itemRows)
+	o.Events = eventsFromRows(eventRows)
 	return o, nil
 }
 
@@ -158,15 +199,66 @@ func (r *Repo) UpdateStatus(ctx context.Context, id int64, from, to string) (*Or
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return nil, fmt.Errorf("更新订单 %d 状态: %w", id, err)
 	}
+	return nil, r.statusConflict(ctx, id)
+}
 
+// statusConflict 在条件 UPDATE 影响 0 行时再查一次状态：
+// 订单不存在 → ErrNotFound；存在但状态不对 → StatusConflictError。
+func (r *Repo) statusConflict(ctx context.Context, id int64) error {
 	current, err := r.q.GetOrderStatus(ctx, id)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, ErrNotFound
+		return ErrNotFound
 	}
 	if err != nil {
-		return nil, fmt.Errorf("查询订单 %d 状态: %w", id, err)
+		return fmt.Errorf("查询订单 %d 状态: %w", id, err)
 	}
-	return nil, &StatusConflictError{Current: current}
+	return &StatusConflictError{Current: current}
+}
+
+// Ship 把 paid 的订单置为 shipped，同时记录物流单号和发货时间。
+// 条件写在 WHERE 里，状态不符时由 statusConflict 区分 404 / 409。
+func (r *Repo) Ship(ctx context.Context, id int64, trackingNo string) (*Order, error) {
+	row, err := r.q.ShipOrder(ctx, orderdb.ShipOrderParams{
+		TrackingNo: trackingNo,
+		ID:         id,
+	})
+	if err == nil {
+		return orderFromRow(row), nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return nil, fmt.Errorf("发货订单 %d: %w", id, err)
+	}
+	return nil, r.statusConflict(ctx, id)
+}
+
+// Complete 把 shipped 的订单置为 completed，并记录完成时间。
+func (r *Repo) Complete(ctx context.Context, id int64) (*Order, error) {
+	row, err := r.q.CompleteOrder(ctx, id)
+	if err == nil {
+		return orderFromRow(row), nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return nil, fmt.Errorf("完成订单 %d: %w", id, err)
+	}
+	return nil, r.statusConflict(ctx, id)
+}
+
+// AddEvent 写一条订单轨迹。调用方负责事务，让轨迹和状态变更一起提交/回滚。
+func (r *Repo) AddEvent(ctx context.Context, orderID int64, action string, actorID int64, note string) error {
+	var actor *int64
+	if actorID > 0 {
+		a := actorID
+		actor = &a
+	}
+	if err := r.q.InsertOrderEvent(ctx, orderdb.InsertOrderEventParams{
+		OrderID:     orderID,
+		Action:      action,
+		ActorUserID: actor,
+		Note:        note,
+	}); err != nil {
+		return fmt.Errorf("写入订单 %d 的轨迹: %w", orderID, err)
+	}
+	return nil
 }
 
 // List 返回订单头，不带明细（列表页通常不需要每单的明细）。

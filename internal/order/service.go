@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -19,15 +20,19 @@ const (
 	maxItemsPerOrder     = 20
 	maxQuantity          = 99
 	maxIdempotencyKeyLen = 128
+	maxTrackingNoLen     = 64
 )
 
 // Repoer 是 Service 需要的订单存储能力。
 type Repoer interface {
 	Get(ctx context.Context, id int64) (*Order, error)
 	List(ctx context.Context, f ListFilter) ([]Order, int, error)
-	Create(ctx context.Context, userID int64, items []Item, idempotencyKey string) (*Order, error)
+	Create(ctx context.Context, userID int64, items []Item, idempotencyKey string, actorID int64) (*Order, error)
 	UpdateStatus(ctx context.Context, id int64, from, to string) (*Order, error)
 	GetByIdempotencyKey(ctx context.Context, userID int64, key string) (*Order, error)
+	Ship(ctx context.Context, id int64, trackingNo string) (*Order, error)
+	Complete(ctx context.Context, id int64) (*Order, error)
+	AddEvent(ctx context.Context, orderID int64, action string, actorID int64, note string) error
 }
 
 // ProductStore 是订单域对商品域的全部需求：下单扣库存、取消补库存。
@@ -167,6 +172,12 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (*CreateResult, er
 	// 按 product_id 排序再扣库存：所有订单用同一个加锁顺序，避免互相等待成死锁。
 	sort.Slice(items, func(i, j int) bool { return items[i].ProductID < items[j].ProductID })
 
+	// 订单轨迹的操作人：管理员替别人建单时是管理员，普通用户下单时就是买家自己。
+	actorID := in.ActorUserID
+	if actorID < 1 {
+		actorID = in.UserID
+	}
+
 	var out *Order
 	err := s.tx.InTx(ctx, func(products ProductStore, orders Repoer) error {
 		snapshots := make([]Item, 0, len(items))
@@ -183,7 +194,7 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (*CreateResult, er
 			})
 		}
 
-		o, err := orders.Create(ctx, in.UserID, snapshots, key)
+		o, err := orders.Create(ctx, in.UserID, snapshots, key, actorID)
 		if err != nil {
 			return err
 		}
@@ -206,19 +217,38 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (*CreateResult, er
 	return &CreateResult{Order: out}, nil
 }
 
-// Pay 把待支付订单标记为已支付。单条条件 UPDATE 自带原子性，不用包事务。
-func (s *Service) Pay(ctx context.Context, id int64) (*Order, error) {
-	return s.reads.UpdateStatus(ctx, id, StatusCreated, StatusPaid)
+// Pay 把待支付订单标记为已支付，并在同一事务里记一条 paid 轨迹。
+// 单条条件 UPDATE 自带原子性；事务是为了让状态和轨迹一起成功或回滚。
+func (s *Service) Pay(ctx context.Context, id int64, actorID int64) (*Order, error) {
+	var out *Order
+	err := s.tx.InTx(ctx, func(_ ProductStore, orders Repoer) error {
+		o, err := orders.UpdateStatus(ctx, id, StatusCreated, StatusPaid)
+		if err != nil {
+			return err
+		}
+		if err := orders.AddEvent(ctx, id, StatusPaid, actorID, ""); err != nil {
+			return err
+		}
+		out = o
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 // Cancel 取消订单，并在**同一个事务**里把每件商品的库存加回去。
 // 状态翻转用条件 UPDATE 抢行锁：两个人同时取消，只有一个能翻转成功，
 // 另一个拿到 StatusConflictError，库存不会被加两次。
-func (s *Service) Cancel(ctx context.Context, id int64) (*Order, error) {
+func (s *Service) Cancel(ctx context.Context, id int64, actorID int64) (*Order, error) {
 	var out *Order
 
 	err := s.tx.InTx(ctx, func(products ProductStore, orders Repoer) error {
 		if _, err := orders.UpdateStatus(ctx, id, StatusCreated, StatusCancelled); err != nil {
+			return err
+		}
+		if err := orders.AddEvent(ctx, id, StatusCancelled, actorID, ""); err != nil {
 			return err
 		}
 
@@ -237,6 +267,54 @@ func (s *Service) Cancel(ctx context.Context, id int64) (*Order, error) {
 			}
 		}
 
+		out = o
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// Ship 是管理员发货：只允许 paid → shipped，物流单号必填。
+func (s *Service) Ship(ctx context.Context, id int64, trackingNo string, actorID int64) (*Order, error) {
+	trackingNo = strings.TrimSpace(trackingNo)
+	if trackingNo == "" {
+		return nil, invalid("tracking_no", "tracking_no 不能为空")
+	}
+	if utf8.RuneCountInString(trackingNo) > maxTrackingNoLen {
+		return nil, invalid("tracking_no", "tracking_no 不能超过 64 个字符")
+	}
+
+	var out *Order
+	err := s.tx.InTx(ctx, func(_ ProductStore, orders Repoer) error {
+		o, err := orders.Ship(ctx, id, trackingNo)
+		if err != nil {
+			return err
+		}
+		if err := orders.AddEvent(ctx, id, StatusShipped, actorID, "快递单号："+trackingNo); err != nil {
+			return err
+		}
+		out = o
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// ConfirmReceipt 把 shipped 的订单置为 completed（买家确认收货，管理员可代为确认）。
+func (s *Service) ConfirmReceipt(ctx context.Context, id int64, actorID int64) (*Order, error) {
+	var out *Order
+	err := s.tx.InTx(ctx, func(_ ProductStore, orders Repoer) error {
+		o, err := orders.Complete(ctx, id)
+		if err != nil {
+			return err
+		}
+		if err := orders.AddEvent(ctx, id, StatusCompleted, actorID, ""); err != nil {
+			return err
+		}
 		out = o
 		return nil
 	})

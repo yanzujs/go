@@ -6,6 +6,8 @@ package userdb
 
 import (
 	"time"
+
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 type Category struct {
@@ -24,6 +26,18 @@ type Order struct {
 	IdempotencyKey *string
 	CreatedAt      time.Time
 	UpdatedAt      time.Time
+	TrackingNo     *string
+	ShippedAt      pgtype.Timestamptz
+	CompletedAt    pgtype.Timestamptz
+}
+
+type OrderEvent struct {
+	ID          int64
+	OrderID     int64
+	Action      string
+	ActorUserID *int64
+	Note        string
+	CreatedAt   time.Time
 }
 
 type OrderItem struct {

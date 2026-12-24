@@ -10,9 +10,9 @@ import (
 )
 
 const countProducts = `-- name: CountProducts :one
-SELECT COUNT(*) FROM products
-WHERE name ILIKE $1::text ESCAPE '\'
-	AND ($2::bigint = 0 OR category_id = $2::bigint)
+select count(*) from products
+where name ilike $1::text escape '\'
+	and ($2::bigint = 0 or category_id = $2::bigint)
 `
 
 type CountProductsParams struct {
@@ -28,10 +28,10 @@ func (q *Queries) CountProducts(ctx context.Context, arg CountProductsParams) (i
 }
 
 const createProduct = `-- name: CreateProduct :one
-INSERT INTO products (name, price_cents, stock, category_id)
-VALUES ($1::text, $2::bigint, $3::integer,
+insert into products (name, price_cents, stock, category_id)
+values ($1::text, $2::bigint, $3::integer,
 	$4::bigint)
-RETURNING id, name, price_cents, stock, status, version, created_at, updated_at, category_id
+returning id, name, price_cents, stock, status, version, created_at, updated_at, category_id
 `
 
 type CreateProductParams struct {
@@ -64,10 +64,10 @@ func (q *Queries) CreateProduct(ctx context.Context, arg CreateProductParams) (P
 }
 
 const decreaseStock = `-- name: DecreaseStock :one
-UPDATE products
-SET stock = stock - $1::integer, version = version + 1, updated_at = now()
-WHERE id = $2 AND status = 'on_sale' AND stock >= $1::integer
-RETURNING id, name, price_cents, stock, status, version, created_at, updated_at, category_id
+update products
+set stock = stock - $1::integer, version = version + 1, updated_at = now()
+where id = $2 and status = 'on_sale' and stock >= $1::integer
+returning id, name, price_cents, stock, status, version, created_at, updated_at, category_id
 `
 
 type DecreaseStockParams struct {
@@ -93,8 +93,8 @@ func (q *Queries) DecreaseStock(ctx context.Context, arg DecreaseStockParams) (P
 }
 
 const deleteProduct = `-- name: DeleteProduct :execrows
-DELETE FROM products
-WHERE id = $1
+delete from products
+where id = $1
 `
 
 func (q *Queries) DeleteProduct(ctx context.Context, id int64) (int64, error) {
@@ -106,8 +106,8 @@ func (q *Queries) DeleteProduct(ctx context.Context, id int64) (int64, error) {
 }
 
 const getProduct = `-- name: GetProduct :one
-SELECT id, name, price_cents, stock, status, version, created_at, updated_at, category_id FROM products
-WHERE id = $1
+select id, name, price_cents, stock, status, version, created_at, updated_at, category_id from products
+where id = $1
 `
 
 func (q *Queries) GetProduct(ctx context.Context, id int64) (Product, error) {
@@ -128,8 +128,8 @@ func (q *Queries) GetProduct(ctx context.Context, id int64) (Product, error) {
 }
 
 const getProductStockInfo = `-- name: GetProductStockInfo :one
-SELECT name, status, stock FROM products
-WHERE id = $1
+select name, status, stock from products
+where id = $1
 `
 
 type GetProductStockInfoRow struct {
@@ -146,8 +146,8 @@ func (q *Queries) GetProductStockInfo(ctx context.Context, id int64) (GetProduct
 }
 
 const getProductVersion = `-- name: GetProductVersion :one
-SELECT version FROM products
-WHERE id = $1
+select version from products
+where id = $1
 `
 
 func (q *Queries) GetProductVersion(ctx context.Context, id int64) (int64, error) {
@@ -158,9 +158,9 @@ func (q *Queries) GetProductVersion(ctx context.Context, id int64) (int64, error
 }
 
 const increaseStock = `-- name: IncreaseStock :execrows
-UPDATE products
-SET stock = stock + $1::integer, version = version + 1, updated_at = now()
-WHERE id = $2
+update products
+set stock = stock + $1::integer, version = version + 1, updated_at = now()
+where id = $2
 `
 
 type IncreaseStockParams struct {
@@ -177,26 +177,26 @@ func (q *Queries) IncreaseStock(ctx context.Context, arg IncreaseStockParams) (i
 }
 
 const listProducts = `-- name: ListProducts :many
-SELECT id, name, price_cents, stock, status, version, created_at, updated_at, category_id FROM products
-WHERE name ILIKE $1::text ESCAPE '\'
-	AND ($2::bigint = 0 OR category_id = $2::bigint)
-ORDER BY
-	CASE WHEN $3::text = 'id' AND $4::text = 'asc' THEN id END ASC,
-	CASE WHEN $3::text = 'id' AND $4::text = 'desc' THEN id END DESC,
-	CASE WHEN $3::text = 'name' AND $4::text = 'asc' THEN name END ASC,
-	CASE WHEN $3::text = 'name' AND $4::text = 'desc' THEN name END DESC,
-	CASE WHEN $3::text = 'price_cents' AND $4::text = 'asc' THEN price_cents END ASC,
-	CASE WHEN $3::text = 'price_cents' AND $4::text = 'desc' THEN price_cents END DESC,
-	CASE WHEN $3::text = 'stock' AND $4::text = 'asc' THEN stock END ASC,
-	CASE WHEN $3::text = 'stock' AND $4::text = 'desc' THEN stock END DESC,
-	CASE WHEN $3::text = 'status' AND $4::text = 'asc' THEN status END ASC,
-	CASE WHEN $3::text = 'status' AND $4::text = 'desc' THEN status END DESC,
-	CASE WHEN $3::text = 'created_at' AND $4::text = 'asc' THEN created_at END ASC,
-	CASE WHEN $3::text = 'created_at' AND $4::text = 'desc' THEN created_at END DESC,
-	CASE WHEN $3::text = 'updated_at' AND $4::text = 'asc' THEN updated_at END ASC,
-	CASE WHEN $3::text = 'updated_at' AND $4::text = 'desc' THEN updated_at END DESC,
-	id ASC
-LIMIT $6::bigint OFFSET $5::bigint
+select id, name, price_cents, stock, status, version, created_at, updated_at, category_id from products
+where name ilike $1::text escape '\'
+	and ($2::bigint = 0 or category_id = $2::bigint)
+order by
+	case when $3::text = 'id' and $4::text = 'asc' then id end asc,
+	case when $3::text = 'id' and $4::text = 'desc' then id end desc,
+	case when $3::text = 'name' and $4::text = 'asc' then name end asc,
+	case when $3::text = 'name' and $4::text = 'desc' then name end desc,
+	case when $3::text = 'price_cents' and $4::text = 'asc' then price_cents end asc,
+	case when $3::text = 'price_cents' and $4::text = 'desc' then price_cents end desc,
+	case when $3::text = 'stock' and $4::text = 'asc' then stock end asc,
+	case when $3::text = 'stock' and $4::text = 'desc' then stock end desc,
+	case when $3::text = 'status' and $4::text = 'asc' then status end asc,
+	case when $3::text = 'status' and $4::text = 'desc' then status end desc,
+	case when $3::text = 'created_at' and $4::text = 'asc' then created_at end asc,
+	case when $3::text = 'created_at' and $4::text = 'desc' then created_at end desc,
+	case when $3::text = 'updated_at' and $4::text = 'asc' then updated_at end asc,
+	case when $3::text = 'updated_at' and $4::text = 'desc' then updated_at end desc,
+	id asc
+limit $6::bigint offset $5::bigint
 `
 
 type ListProductsParams struct {
@@ -246,20 +246,20 @@ func (q *Queries) ListProducts(ctx context.Context, arg ListProductsParams) ([]P
 }
 
 const updateProduct = `-- name: UpdateProduct :one
-UPDATE products SET
-	name        = COALESCE($1::text, name),
-	price_cents = COALESCE($2::bigint, price_cents),
-	stock       = COALESCE($3::integer, stock),
-	status      = COALESCE($4::text, status),
-	category_id = CASE
-		WHEN $5::bigint > 0 THEN $5::bigint
-		WHEN $5::bigint = 0 THEN NULL
-		ELSE category_id
-	END,
+update products set
+	name        = coalesce($1::text, name),
+	price_cents = coalesce($2::bigint, price_cents),
+	stock       = coalesce($3::integer, stock),
+	status      = coalesce($4::text, status),
+	category_id = case
+		when $5::bigint > 0 then $5::bigint
+		when $5::bigint = 0 then null
+		else category_id
+	end,
 	version     = version + 1,
 	updated_at  = now()
-WHERE id = $6 AND version = $7
-RETURNING id, name, price_cents, stock, status, version, created_at, updated_at, category_id
+where id = $6 and version = $7
+returning id, name, price_cents, stock, status, version, created_at, updated_at, category_id
 `
 
 type UpdateProductParams struct {

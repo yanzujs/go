@@ -28,6 +28,12 @@ func (h *Handler) Register(g *gin.RouterGroup) {
 	g.GET("/orders/:id", h.get)
 	g.POST("/orders/:id/pay", h.pay)
 	g.POST("/orders/:id/cancel", h.cancel)
+	g.POST("/orders/:id/confirm", h.confirmReceipt)
+}
+
+// RegisterAdmin 挂管理员专用的订单履约路由，调用方必须把它挂在管理员鉴权之后。
+func (h *Handler) RegisterAdmin(g *gin.RouterGroup) {
+	g.POST("/orders/:id/ship", h.ship)
 }
 
 // requireOrderClaims 取 RequireAuth 放进 gin.Context 的登录身份。
@@ -80,6 +86,7 @@ func (h *Handler) create(c *gin.Context) {
 	if claims.Role != user.RoleAdmin {
 		in.UserID = claims.UserID
 	}
+	in.ActorUserID = claims.UserID
 
 	res, err := h.svc.Create(c.Request.Context(), in)
 	if err != nil {
@@ -111,7 +118,7 @@ func (h *Handler) pay(c *gin.Context) {
 		return
 	}
 
-	o, err := h.svc.Pay(c.Request.Context(), id)
+	o, err := h.svc.Pay(c.Request.Context(), id, claims.UserID)
 	if err != nil {
 		respondError(c, err)
 		return
@@ -134,7 +141,62 @@ func (h *Handler) cancel(c *gin.Context) {
 		return
 	}
 
-	o, err := h.svc.Cancel(c.Request.Context(), id)
+	o, err := h.svc.Cancel(c.Request.Context(), id, claims.UserID)
+	if err != nil {
+		respondError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, o)
+}
+
+type shipRequest struct {
+	TrackingNo string `json:"tracking_no"`
+}
+
+// ship 是管理员把已支付订单标记为已发货，必须填写物流单号。
+func (h *Handler) ship(c *gin.Context) {
+	claims, ok := requireOrderClaims(c)
+	if !ok {
+		return
+	}
+
+	id, err := httpx.ParseID(c)
+	if err != nil {
+		httpx.RespondError(c, err)
+		return
+	}
+
+	var req shipRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		httpx.RespondError(c, invalid("tracking_no", "tracking_no 不能为空"))
+		return
+	}
+
+	o, err := h.svc.Ship(c.Request.Context(), id, req.TrackingNo, claims.UserID)
+	if err != nil {
+		respondError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, o)
+}
+
+// confirmReceipt 让订单买家确认收到货（管理员也可代为确认），只允许 shipped → completed。
+func (h *Handler) confirmReceipt(c *gin.Context) {
+	claims, ok := requireOrderClaims(c)
+	if !ok {
+		return
+	}
+
+	id, err := httpx.ParseID(c)
+	if err != nil {
+		httpx.RespondError(c, err)
+		return
+	}
+	if _, ok := h.loadAccessibleOrder(c, claims, id); !ok {
+		return
+	}
+
+	o, err := h.svc.ConfirmReceipt(c.Request.Context(), id, claims.UserID)
 	if err != nil {
 		respondError(c, err)
 		return

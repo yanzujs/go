@@ -10,8 +10,8 @@ import (
 )
 
 const countCategories = `-- name: CountCategories :one
-SELECT COUNT(*) FROM categories
-WHERE name ILIKE $1::text ESCAPE '\'
+select count(*) from categories
+where name ilike $1::text escape '\'
 `
 
 func (q *Queries) CountCategories(ctx context.Context, pattern string) (int64, error) {
@@ -22,9 +22,9 @@ func (q *Queries) CountCategories(ctx context.Context, pattern string) (int64, e
 }
 
 const createCategory = `-- name: CreateCategory :one
-INSERT INTO categories (name)
-VALUES ($1::text)
-RETURNING id, name, version, created_at, updated_at
+insert into categories (name)
+values ($1::text)
+returning id, name, version, created_at, updated_at
 `
 
 func (q *Queries) CreateCategory(ctx context.Context, name string) (Category, error) {
@@ -41,8 +41,8 @@ func (q *Queries) CreateCategory(ctx context.Context, name string) (Category, er
 }
 
 const deleteCategory = `-- name: DeleteCategory :execrows
-DELETE FROM categories
-WHERE id = $1
+delete from categories
+where id = $1
 `
 
 func (q *Queries) DeleteCategory(ctx context.Context, id int64) (int64, error) {
@@ -54,8 +54,8 @@ func (q *Queries) DeleteCategory(ctx context.Context, id int64) (int64, error) {
 }
 
 const getCategory = `-- name: GetCategory :one
-SELECT id, name, version, created_at, updated_at FROM categories
-WHERE id = $1
+select id, name, version, created_at, updated_at from categories
+where id = $1
 `
 
 func (q *Queries) GetCategory(ctx context.Context, id int64) (Category, error) {
@@ -72,8 +72,8 @@ func (q *Queries) GetCategory(ctx context.Context, id int64) (Category, error) {
 }
 
 const getCategoryVersion = `-- name: GetCategoryVersion :one
-SELECT version FROM categories
-WHERE id = $1
+select version from categories
+where id = $1
 `
 
 func (q *Queries) GetCategoryVersion(ctx context.Context, id int64) (int64, error) {
@@ -84,19 +84,19 @@ func (q *Queries) GetCategoryVersion(ctx context.Context, id int64) (int64, erro
 }
 
 const listCategories = `-- name: ListCategories :many
-SELECT id, name, version, created_at, updated_at FROM categories
-WHERE name ILIKE $1::text ESCAPE '\'
-ORDER BY
-	CASE WHEN $2::text = 'id' AND $3::text = 'asc' THEN id END ASC,
-	CASE WHEN $2::text = 'id' AND $3::text = 'desc' THEN id END DESC,
-	CASE WHEN $2::text = 'name' AND $3::text = 'asc' THEN name END ASC,
-	CASE WHEN $2::text = 'name' AND $3::text = 'desc' THEN name END DESC,
-	CASE WHEN $2::text = 'created_at' AND $3::text = 'asc' THEN created_at END ASC,
-	CASE WHEN $2::text = 'created_at' AND $3::text = 'desc' THEN created_at END DESC,
-	CASE WHEN $2::text = 'updated_at' AND $3::text = 'asc' THEN updated_at END ASC,
-	CASE WHEN $2::text = 'updated_at' AND $3::text = 'desc' THEN updated_at END DESC,
-	id ASC
-LIMIT $5::bigint OFFSET $4::bigint
+select id, name, version, created_at, updated_at from categories
+where name ilike $1::text escape '\'
+order by
+	case when $2::text = 'id' and $3::text = 'asc' then id end asc,
+	case when $2::text = 'id' and $3::text = 'desc' then id end desc,
+	case when $2::text = 'name' and $3::text = 'asc' then name end asc,
+	case when $2::text = 'name' and $3::text = 'desc' then name end desc,
+	case when $2::text = 'created_at' and $3::text = 'asc' then created_at end asc,
+	case when $2::text = 'created_at' and $3::text = 'desc' then created_at end desc,
+	case when $2::text = 'updated_at' and $3::text = 'asc' then updated_at end asc,
+	case when $2::text = 'updated_at' and $3::text = 'desc' then updated_at end desc,
+	id asc
+limit $5::bigint offset $4::bigint
 `
 
 type ListCategoriesParams struct {
@@ -140,12 +140,12 @@ func (q *Queries) ListCategories(ctx context.Context, arg ListCategoriesParams) 
 }
 
 const updateCategory = `-- name: UpdateCategory :one
-UPDATE categories SET
+update categories set
 	name       = $1::text,
 	version    = version + 1,
 	updated_at = now()
-WHERE id = $2 AND version = $3
-RETURNING id, name, version, created_at, updated_at
+where id = $2 and version = $3
+returning id, name, version, created_at, updated_at
 `
 
 type UpdateCategoryParams struct {

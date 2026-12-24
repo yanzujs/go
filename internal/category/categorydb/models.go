@@ -2,59 +2,75 @@
 // versions:
 //   sqlc v1.31.1
 
+// 注意：字段后的中文注释是手动补充的学习注释；重新执行 sqlc generate 会被覆盖。
+
 package categorydb
 
 import (
 	"time"
+
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 type Category struct {
-	ID        int64
-	Name      string
-	Version   int64
-	CreatedAt time.Time
-	UpdatedAt time.Time
+	ID        int64     // 主键
+	Name      string    // 分类名称
+	Version   int64     // 乐观锁版本号：每次更新成功 +1，更新时必须带上旧版本
+	CreatedAt time.Time // 创建时间
+	UpdatedAt time.Time // 最后更新时间
 }
 
 type Order struct {
-	ID             int64
-	UserID         int64
-	TotalCents     int64
-	Status         string
-	IdempotencyKey *string
-	CreatedAt      time.Time
-	UpdatedAt      time.Time
+	ID             int64              // 订单主键
+	UserID         int64              // 下单用户的 ID（users.id）
+	TotalCents     int64              // 订单总金额，单位是“分”（cents）
+	Status         string             // 状态：created / paid / shipped / completed / cancelled
+	IdempotencyKey *string            // 幂等键，防重复下单；NULL 表示请求没带 Idempotency-Key
+	CreatedAt      time.Time          // 创建时间
+	UpdatedAt      time.Time          // 最后更新时间
+	TrackingNo     *string            // 物流单号；NULL 表示还没发货
+	ShippedAt      pgtype.Timestamptz // 发货时间；NULL 表示未发货（pgtype 表示可空时间）
+	CompletedAt    pgtype.Timestamptz // 确认收货/完成时间；NULL 表示未完成
+}
+
+type OrderEvent struct {
+	ID          int64     // 事件主键
+	OrderID     int64     // 所属订单 ID（orders.id）
+	Action      string    // 动作：created / paid / shipped / completed / cancelled
+	ActorUserID *int64    // 执行这个动作的用户 ID；NULL 表示未知
+	Note        string    // 备注，例如发货时记录“快递单号：...”
+	CreatedAt   time.Time // 事件发生时间
 }
 
 type OrderItem struct {
-	ID             int64
-	OrderID        int64
-	ProductID      int64
-	ProductName    string
-	UnitPriceCents int64
-	Quantity       int
+	ID             int64  // 明细主键
+	OrderID        int64  // 所属订单 ID（orders.id）
+	ProductID      int64  // 商品 ID（products.id）
+	ProductName    string // 下单瞬间的商品名称快照
+	UnitPriceCents int64  // 下单瞬间的单价快照，单位：分
+	Quantity       int    // 购买数量
 }
 
 type Product struct {
-	ID         int64
-	Name       string
-	PriceCents int64
-	Stock      int
-	Status     string
-	Version    int64
-	CreatedAt  time.Time
-	UpdatedAt  time.Time
-	CategoryID *int64
+	ID         int64     // 商品主键
+	Name       string    // 商品名称
+	PriceCents int64     // 价格，单位：分
+	Stock      int       // 库存数量
+	Status     string    // 状态：on_sale（上架）/ off_shelf（下架）
+	Version    int64     // 乐观锁版本号
+	CreatedAt  time.Time // 创建时间
+	UpdatedAt  time.Time // 最后更新时间
+	CategoryID *int64    // 所属分类 ID（categories.id）；NULL 表示未分类
 }
 
 type User struct {
-	ID              int64
-	Name            string
-	Username        *string
-	PasswordHash    *string
-	ActiveSessionID *string
-	Role            string
-	Version         int64
-	CreatedAt       time.Time
-	UpdatedAt       time.Time
+	ID              int64     // 用户主键
+	Name            string    // 显示名 / 姓名
+	Username        *string   // 登录名；NULL 表示不能登录的纯姓名记录
+	PasswordHash    *string   // bcrypt 密码哈希；NULL 表示没有密码
+	ActiveSessionID *string   // 当前唯一有效会话 ID（JWT 的 jti），后登录会覆盖
+	Role            string    // 角色：user（普通用户）/ admin（管理员）
+	Version         int64     // 乐观锁版本号
+	CreatedAt       time.Time // 创建时间
+	UpdatedAt       time.Time // 最后更新时间
 }

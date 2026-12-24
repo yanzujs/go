@@ -1,85 +1,85 @@
 -- name: GetUser :one
-SELECT * FROM users
-WHERE id = $1;
+select * from users
+where id = $1;
 
 -- name: GetUserByUsername :one
-SELECT * FROM users
-WHERE username = sqlc.arg('username')::text;
+select * from users
+where username = sqlc.arg('username')::text;
 
 -- name: GetUserVersion :one
-SELECT version FROM users
-WHERE id = $1;
+select version from users
+where id = $1;
 
 -- name: CountUsers :one
-SELECT COUNT(*) FROM users
-WHERE name ILIKE sqlc.arg('pattern')::text ESCAPE '\';
+select count(*) from users
+where name ilike sqlc.arg('pattern')::text escape '\';
 
 -- name: ListUsers :many
-SELECT * FROM users
-WHERE name ILIKE sqlc.arg('pattern')::text ESCAPE '\'
-ORDER BY
-	CASE WHEN sqlc.arg('sort_by')::text = 'id' AND sqlc.arg('sort_dir')::text = 'asc' THEN id END ASC,
-	CASE WHEN sqlc.arg('sort_by')::text = 'id' AND sqlc.arg('sort_dir')::text = 'desc' THEN id END DESC,
-	CASE WHEN sqlc.arg('sort_by')::text = 'name' AND sqlc.arg('sort_dir')::text = 'asc' THEN name END ASC,
-	CASE WHEN sqlc.arg('sort_by')::text = 'name' AND sqlc.arg('sort_dir')::text = 'desc' THEN name END DESC,
-	CASE WHEN sqlc.arg('sort_by')::text = 'created_at' AND sqlc.arg('sort_dir')::text = 'asc' THEN created_at END ASC,
-	CASE WHEN sqlc.arg('sort_by')::text = 'created_at' AND sqlc.arg('sort_dir')::text = 'desc' THEN created_at END DESC,
-	CASE WHEN sqlc.arg('sort_by')::text = 'updated_at' AND sqlc.arg('sort_dir')::text = 'asc' THEN updated_at END ASC,
-	CASE WHEN sqlc.arg('sort_by')::text = 'updated_at' AND sqlc.arg('sort_dir')::text = 'desc' THEN updated_at END DESC,
-	id ASC
-LIMIT sqlc.arg('limit')::bigint OFFSET sqlc.arg('offset')::bigint;
+select * from users
+where name ilike sqlc.arg('pattern')::text escape '\'
+order by
+	case when sqlc.arg('sort_by')::text = 'id' and sqlc.arg('sort_dir')::text = 'asc' then id end asc,
+	case when sqlc.arg('sort_by')::text = 'id' and sqlc.arg('sort_dir')::text = 'desc' then id end desc,
+	case when sqlc.arg('sort_by')::text = 'name' and sqlc.arg('sort_dir')::text = 'asc' then name end asc,
+	case when sqlc.arg('sort_by')::text = 'name' and sqlc.arg('sort_dir')::text = 'desc' then name end desc,
+	case when sqlc.arg('sort_by')::text = 'created_at' and sqlc.arg('sort_dir')::text = 'asc' then created_at end asc,
+	case when sqlc.arg('sort_by')::text = 'created_at' and sqlc.arg('sort_dir')::text = 'desc' then created_at end desc,
+	case when sqlc.arg('sort_by')::text = 'updated_at' and sqlc.arg('sort_dir')::text = 'asc' then updated_at end asc,
+	case when sqlc.arg('sort_by')::text = 'updated_at' and sqlc.arg('sort_dir')::text = 'desc' then updated_at end desc,
+	id asc
+limit sqlc.arg('limit')::bigint offset sqlc.arg('offset')::bigint;
 
 -- name: CreateUser :one
-INSERT INTO users (name)
-VALUES (sqlc.arg('name'))
-RETURNING *;
+insert into users (name)
+values (sqlc.arg('name'))
+returning *;
 
 -- name: CreateCredentialUser :one
-INSERT INTO users (name, username, password_hash, role)
-VALUES (sqlc.arg('name')::text, sqlc.arg('username')::text, sqlc.arg('password_hash')::text, sqlc.arg('role')::text)
-RETURNING *;
+insert into users (name, username, password_hash, role)
+values (sqlc.arg('name')::text, sqlc.arg('username')::text, sqlc.arg('password_hash')::text, sqlc.arg('role')::text)
+returning *;
 
 -- name: UpdateUser :one
-UPDATE users
-SET name = sqlc.arg('name'), version = version + 1, updated_at = now()
-WHERE id = sqlc.arg('id') AND version = sqlc.arg('version')
-RETURNING *;
+update users
+set name = sqlc.arg('name'), version = version + 1, updated_at = now()
+where id = sqlc.arg('id') and version = sqlc.arg('version')
+returning *;
 
 -- name: DeleteUser :execrows
-DELETE FROM users
-WHERE id = sqlc.arg('id');
+delete from users
+where id = sqlc.arg('id');
 
 -- name: UpsertCredential :execrows
-INSERT INTO users (name, username, password_hash, role)
-VALUES (sqlc.arg('name')::text, sqlc.arg('username')::text, sqlc.arg('password_hash')::text, sqlc.arg('role')::text)
-ON CONFLICT (username) DO NOTHING;
+insert into users (name, username, password_hash, role)
+values (sqlc.arg('name')::text, sqlc.arg('username')::text, sqlc.arg('password_hash')::text, sqlc.arg('role')::text)
+on conflict (username) do nothing;
 
 -- name: EnsureRole :execrows
-UPDATE users
-SET role = sqlc.arg('role')
-WHERE username = sqlc.arg('username')::text;
+update users
+set role = sqlc.arg('role')
+where username = sqlc.arg('username')::text;
 
 -- name: SetActiveSession :execrows
-UPDATE users
-SET active_session_id = sqlc.arg('session_id')::text
-WHERE id = sqlc.arg('id');
+update users
+set active_session_id = sqlc.arg('session_id')::text
+where id = sqlc.arg('id');
 
 -- name: IsSessionActive :one
-SELECT EXISTS (
-	SELECT 1 FROM users
-	WHERE id = sqlc.arg('id') AND active_session_id = sqlc.arg('session_id')::text
+select exists (
+	select 1 from users
+	where id = sqlc.arg('id') and active_session_id = sqlc.arg('session_id')::text
 );
 
 -- name: CountLoginAdmins :one
-SELECT COUNT(*) FROM users
-WHERE role = 'admin' AND username IS NOT NULL AND password_hash IS NOT NULL;
+select count(*) from users
+where role = 'admin' and username is not null and password_hash is not null;
 
 -- name: GetUserRole :one
-SELECT role FROM users
-WHERE id = $1;
+select role from users
+where id = $1;
 
 -- name: UpdateUserRole :one
-UPDATE users
-SET role = sqlc.arg('role')::text, version = version + 1, updated_at = now()
-WHERE id = sqlc.arg('id') AND version = sqlc.arg('version')
-RETURNING *;
+update users
+set role = sqlc.arg('role')::text, version = version + 1, updated_at = now()
+where id = sqlc.arg('id') and version = sqlc.arg('version')
+returning *;

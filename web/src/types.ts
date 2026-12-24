@@ -57,15 +57,28 @@ export interface OrderItem {
   quantity: number
 }
 
-/** 订单状态机：created → paid / cancelled */
-export type OrderStatus = 'created' | 'paid' | 'cancelled'
+/** 订单状态机：created → paid → shipped → completed；created 也可直接 → cancelled */
+export type OrderStatus = 'created' | 'paid' | 'shipped' | 'completed' | 'cancelled'
+
+/** 订单轨迹事件，action 与订单状态同名 */
+export interface OrderEvent {
+  id: number
+  action: string
+  actor_user_id: number | null
+  note: string
+  created_at: string
+}
 
 export interface Order {
   id: number
   user_id: number
   total_cents: number
   status: OrderStatus
+  tracking_no: string | null
+  shipped_at: string | null
+  completed_at: string | null
   items?: OrderItem[]
+  events?: OrderEvent[]
   created_at: string
   updated_at: string
 }
