@@ -1,21 +1,27 @@
-version: "2"
+# sqlc 代码生成配置：在项目根目录执行 `sqlc generate` 时读取。
+# sqlc 静态解析 migrations 里的表结构和各域的 queries.sql，生成类型安全的 Go 查询代码。
+# 它不连接数据库，所以这里不需要数据库连接串。
+version: "2" # 配置文件格式版本（不是数据库 schema 版本）
+
 sql:
-  - engine: "postgresql"
-    schema: "internal/platform/db/migrations"
-    queries: "internal/user/queries.sql"
+  # ==================== 用户域 ====================
+  - engine: "postgresql" # SQL 方言
+    schema: "internal/platform/db/migrations" # 表结构来源：整个 migrations 目录
+    queries: "internal/user/queries.sql" # 该域手写的 SQL 查询
     gen:
       go:
-        package: "userdb"
-        out: "internal/user/userdb"
-        sql_package: "pgx/v5"
-        emit_empty_slices: true
-        emit_pointers_for_null_types: true
+        package: "userdb" # 生成代码的 Go 包名
+        out: "internal/user/userdb" # 生成代码的输出目录
+        sql_package: "pgx/v5" # 生成使用 pgx v5 类型的代码
+        emit_empty_slices: true # :many 无结果时返回 []T{}（JSON 是 []），不是 nil
+        emit_pointers_for_null_types: true # 可空列生成指针（*string/*int64），nil 表示 NULL
         overrides:
-          - db_type: "timestamptz"
+          - db_type: "timestamptz" # timestamptz（非空）→ time.Time
             go_type: "time.Time"
-          - db_type: "pg_catalog.int4"
+          - db_type: "pg_catalog.int4" # int4 默认 int32，这里改成 int
             go_type: "int"
 
+  # ==================== 商品域 ====================
   - engine: "postgresql"
     schema: "internal/platform/db/migrations"
     queries: "internal/product/queries.sql"
@@ -32,6 +38,7 @@ sql:
           - db_type: "pg_catalog.int4"
             go_type: "int"
 
+  # ==================== 订单域 ====================
   - engine: "postgresql"
     schema: "internal/platform/db/migrations"
     queries: "internal/order/queries.sql"
@@ -48,6 +55,7 @@ sql:
           - db_type: "pg_catalog.int4"
             go_type: "int"
 
+  # ==================== 分类域 ====================
   - engine: "postgresql"
     schema: "internal/platform/db/migrations"
     queries: "internal/category/queries.sql"
@@ -63,3 +71,10 @@ sql:
             go_type: "time.Time"
           - db_type: "pg_catalog.int4"
             go_type: "int"
+
+# 说明：
+# - 四个生成单元共用同一个 schema 目录，因此每个 models.go 都会包含全部表的模型结构，
+#   但每个包只生成自己 queries.sql 里的查询方法。
+# - overrides 只覆盖非空列；可空的 timestamptz 仍生成 pgtype.Timestamptz（如 shipped_at），
+#   可空的 int4 仍生成 *int32（所以商品更新时做了 int → int32 转换）。
+# - 生成目录 internal/*/*db/ 不要手改；改完 queries.sql 或表结构后重新运行 sqlc generate。
