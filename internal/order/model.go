@@ -7,13 +7,15 @@ import (
 )
 
 // 订单状态机：created → paid → shipped → completed；
-// created 也可以直接 → cancelled。其他状态不允许取消。
+// created 也可以直接 → cancelled；paid / shipped / completed 在退款审核通过后 → refunded。
+// refunded 是终态：不能再支付、发货、确认收货或取消。
 const (
 	StatusCreated   = "created"
 	StatusPaid      = "paid"
 	StatusShipped   = "shipped"
 	StatusCompleted = "completed"
 	StatusCancelled = "cancelled"
+	StatusRefunded  = "refunded"
 )
 
 // Order 是一张订单，Items 是下单瞬间的商品快照。
@@ -22,7 +24,7 @@ type Order struct {
 	ID          int64        `json:"id"`               // 订单主键
 	UserID      int64        `json:"user_id"`          // 下单用户 ID
 	TotalCents  int64        `json:"total_cents"`      // 订单总金额，单位：分
-	Status      string       `json:"status"`           // 状态：created / paid / shipped / completed / cancelled
+	Status      string       `json:"status"`           // 状态：created / paid / shipped / completed / cancelled / refunded
 	TrackingNo  *string      `json:"tracking_no"`      // 物流单号；nil 表示还没发货
 	ShippedAt   *time.Time   `json:"shipped_at"`       // 发货时间；nil 表示未发货
 	CompletedAt *time.Time   `json:"completed_at"`     // 确认收货/完成时间；nil 表示未完成
@@ -40,10 +42,10 @@ type Item struct {
 }
 
 // OrderEvent 是订单生命周期里的一次状态变更记录（时间线）。
-// Action 取值和订单状态同名：created / paid / shipped / completed / cancelled。
+// Action 取值和订单状态同名：created / paid / shipped / completed / cancelled / refunded。
 type OrderEvent struct {
 	ID          int64     `json:"id"`            // 事件主键
-	Action      string    `json:"action"`        // 动作：created / paid / shipped / completed / cancelled
+	Action      string    `json:"action"`        // 动作：created / paid / shipped / completed / cancelled / refunded
 	ActorUserID *int64    `json:"actor_user_id"` // 执行动作的用户 ID；nil 表示未知
 	Note        string    `json:"note"`          // 备注，例如发货时记录“快递单号：...”
 	CreatedAt   time.Time `json:"created_at"`    // 事件发生时间

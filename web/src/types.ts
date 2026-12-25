@@ -57,8 +57,14 @@ export interface OrderItem {
   quantity: number
 }
 
-/** 订单状态机：created → paid → shipped → completed；created 也可直接 → cancelled */
-export type OrderStatus = 'created' | 'paid' | 'shipped' | 'completed' | 'cancelled'
+/** 订单状态机：created → paid → shipped → completed；created 也可直接 → cancelled；退款审核通过后 → refunded */
+export type OrderStatus =
+  | 'created'
+  | 'paid'
+  | 'shipped'
+  | 'completed'
+  | 'cancelled'
+  | 'refunded'
 
 /** 订单轨迹事件，action 与订单状态同名 */
 export interface OrderEvent {
@@ -79,6 +85,23 @@ export interface Order {
   completed_at: string | null
   items?: OrderItem[]
   events?: OrderEvent[]
+  created_at: string
+  updated_at: string
+}
+
+/** 整单退款申请状态：pending → approved / rejected / cancelled；后三者为终态 */
+export type RefundStatus = 'pending' | 'approved' | 'rejected' | 'cancelled'
+
+export interface Refund {
+  id: number
+  order_id: number
+  user_id: number
+  amount_cents: number
+  reason: string
+  status: RefundStatus
+  admin_note: string
+  handled_by: number | null
+  handled_at: string | null
   created_at: string
   updated_at: string
 }

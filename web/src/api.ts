@@ -1,5 +1,5 @@
 import { clearSession, getToken, saveAuthNotice } from './session'
-import type { Category, LoginResult, Order, Page, Product, ProductStatus, User } from './types'
+import type { Category, LoginResult, Order, Page, Product, ProductStatus, Refund, User } from './types'
 
 export interface ListParams {
   q?: string
@@ -182,4 +182,26 @@ export const ordersApi = {
     }),
   // 买家确认收货（管理员也可代为确认）
   confirm: (id: number) => request<Order>(`/api/orders/${id}/confirm`, { method: 'POST' }),
+}
+
+export const refundsApi = {
+  // 普通用户只会拿到自己的申请；管理员可按订单、用户、状态筛选
+  list: (p: ListParams & { status?: string; order_id?: number }) =>
+    request<Page<Refund>>(`/api/refunds${buildQuery({ ...p })}`),
+  get: (id: number) => request<Refund>(`/api/refunds/${id}`),
+  // 为订单发起整单退款申请
+  apply: (orderId: number, reason: string) =>
+    request<Refund>(`/api/orders/${orderId}/refunds`, {
+      method: 'POST',
+      body: JSON.stringify({ reason }),
+    }),
+  // 买家撤销自己待审核的申请（管理员也可调用）
+  cancel: (id: number) => request<Refund>(`/api/refunds/${id}/cancel`, { method: 'POST' }),
+  // 管理员审核：通过时订单变为已退款并回补库存；驳回必须填写原因
+  approve: (id: number) => request<Refund>(`/api/refunds/${id}/approve`, { method: 'POST' }),
+  reject: (id: number, note: string) =>
+    request<Refund>(`/api/refunds/${id}/reject`, {
+      method: 'POST',
+      body: JSON.stringify({ note }),
+    }),
 }

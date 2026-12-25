@@ -61,6 +61,20 @@ type Product struct {
 	CategoryID *int64
 }
 
+type Refund struct {
+	ID          int64
+	OrderID     int64
+	UserID      int64
+	AmountCents int64
+	Reason      string
+	Status      string
+	AdminNote   string
+	HandledBy   *int64
+	HandledAt   pgtype.Timestamptz
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
+}
+
 type User struct {
 	ID              int64
 	Name            string

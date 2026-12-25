@@ -23,6 +23,7 @@ import (
 	"gindemo/internal/platform/db"
 	"gindemo/internal/platform/token"
 	"gindemo/internal/product"
+	"gindemo/internal/refund"
 	"gindemo/internal/user"
 )
 
@@ -94,6 +95,7 @@ func main() {
 	products := product.NewHandler(product.NewService(productRepo))
 	categories := category.NewHandler(category.NewService(categoryRepo))
 	orders := order.NewHandler(order.NewService(pool))
+	refunds := refund.NewHandler(refund.NewService(pool))
 
 	// 登录：密钥和有效期都能用环境变量覆盖。
 	// 没配密钥就随机生成——服务能起来，但重启后所有旧 token 都会失效。
@@ -198,6 +200,7 @@ func main() {
 	products.Register(protected)
 	categories.Register(protected)
 	orders.Register(protected)
+	refunds.Register(protected)
 
 	// 管理接口再叠一层角色校验：只有 admin 能管理用户、维护商品。
 	admin := protected.Group("", middleware.RequireRole(user.RoleAdmin))
@@ -205,6 +208,7 @@ func main() {
 	products.RegisterAdmin(admin)
 	categories.RegisterAdmin(admin)
 	orders.RegisterAdmin(admin)
+	refunds.RegisterAdmin(admin)
 
 	r.GET("/health", health(pool)) // 基础设施探针，不属于任何业务域，留在 main
 

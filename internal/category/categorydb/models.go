@@ -24,7 +24,7 @@ type Order struct {
 	ID             int64              // 订单主键
 	UserID         int64              // 下单用户的 ID（users.id）
 	TotalCents     int64              // 订单总金额，单位是“分”（cents）
-	Status         string             // 状态：created / paid / shipped / completed / cancelled
+	Status         string             // 状态：created / paid / shipped / completed / cancelled / refunded
 	IdempotencyKey *string            // 幂等键，防重复下单；NULL 表示请求没带 Idempotency-Key
 	CreatedAt      time.Time          // 创建时间
 	UpdatedAt      time.Time          // 最后更新时间
@@ -36,7 +36,7 @@ type Order struct {
 type OrderEvent struct {
 	ID          int64     // 事件主键
 	OrderID     int64     // 所属订单 ID（orders.id）
-	Action      string    // 动作：created / paid / shipped / completed / cancelled
+	Action      string    // 动作：created / paid / shipped / completed / cancelled / refunded
 	ActorUserID *int64    // 执行这个动作的用户 ID；NULL 表示未知
 	Note        string    // 备注，例如发货时记录“快递单号：...”
 	CreatedAt   time.Time // 事件发生时间
@@ -61,6 +61,20 @@ type Product struct {
 	CreatedAt  time.Time // 创建时间
 	UpdatedAt  time.Time // 最后更新时间
 	CategoryID *int64    // 所属分类 ID（categories.id）；NULL 表示未分类
+}
+
+type Refund struct {
+	ID          int64              // 退款单主键
+	OrderID     int64              // 关联订单 ID（orders.id）
+	UserID      int64              // 买家用户 ID（users.id）
+	AmountCents int64              // 退款金额（整单），单位是“分”
+	Reason      string             // 买家填写的退款原因
+	Status      string             // 状态：pending（待审核）/ approved（已通过）/ rejected（已驳回）/ cancelled（已撤销）
+	AdminNote   string             // 管理员审核备注；驳回时必填
+	HandledBy   *int64             // 最后处理人的用户 ID；NULL 表示还没处理
+	HandledAt   pgtype.Timestamptz // 最后处理时间；NULL 表示还没处理（pgtype 表示可空时间）
+	CreatedAt   time.Time          // 申请时间
+	UpdatedAt   time.Time          // 最后更新时间
 }
 
 type User struct {

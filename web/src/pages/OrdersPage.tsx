@@ -17,7 +17,7 @@ import {
 import type { TableProps } from 'antd'
 import { DeleteOutlined, PlusOutlined } from '@ant-design/icons'
 import dayjs from 'dayjs'
-import { describeError, ordersApi, productsApi } from '../api'
+import { describeError, ordersApi, productsApi, refundsApi } from '../api'
 import { useAuth } from '../auth'
 import type { Order, OrderItem, OrderStatus, Product } from '../types'
 
@@ -34,6 +34,7 @@ const statusMeta: Record<OrderStatus, { color: string; text: string }> = {
   shipped: { color: 'cyan', text: '已发货' },
   completed: { color: 'green', text: '已完成' },
   cancelled: { color: 'default', text: '已取消' },
+  refunded: { color: 'magenta', text: '已退款' },
 }
 
 const eventText: Record<string, string> = {
@@ -42,6 +43,7 @@ const eventText: Record<string, string> = {
   shipped: '已发货',
   completed: '确认收货',
   cancelled: '取消订单',
+  refunded: '退款完成',
 }
 
 export default function OrdersPage() {
@@ -69,6 +71,11 @@ export default function OrdersPage() {
   const [shipTarget, setShipTarget] = useState<Order | null>(null)
   const [shipping, setShipping] = useState(false)
   const [shipForm] = Form.useForm<{ tracking_no: string }>()
+
+  const [refundOpen, setRefundOpen] = useState(false)
+  const [refundTarget, setRefundTarget] = useState<Order | null>(null)
+  const [refunding, setRefunding] = useState(false)
+  const [refundForm] = Form.useForm<{ reason: string }>()
 
   // 幂等键：打开弹窗时生成一次，提交失败重试沿用同一个，
   // 成功后换新的。这样双击/网络重试在服务端只会落一张单。
@@ -196,6 +203,34 @@ export default function OrdersPage() {
     }
   }
 
+  const openRefund = (o: Order) => {
+    setRefundTarget(o)
+    refundForm.resetFields()
+    setRefundOpen(true)
+  }
+
+  const submitRefund = async () => {
+    if (!refundTarget) return
+    let values: { reason: string }
+    try {
+      values = await refundForm.validateFields()
+    } catch {
+      return
+    }
+
+    setRefunding(true)
+    try {
+      await refundsApi.apply(refundTarget.id, values.reason)
+      message.success('退款申请已提交，可在“售后退款”页查看审核进度')
+      setRefundOpen(false)
+      await reload()
+    } catch (e) {
+      message.error(describeError(e))
+    } finally {
+      setRefunding(false)
+    }
+  }
+
   const productOptions = products.map((p) => ({
     value: p.id,
     label: `${p.name}  ${yuan(p.price_cents)}  库存 ${p.stock}`,
@@ -245,7 +280,7 @@ export default function OrdersPage() {
     },
     {
       title: '操作',
-      width: 170,
+      width: 200,
       render: (_, o) => {
         if (o.status === 'created') {
           return (
@@ -270,24 +305,43 @@ export default function OrdersPage() {
           )
         }
         if (o.status === 'paid') {
-          return isAdmin ? (
-            <Button type="link" size="small" onClick={() => openShip(o)}>
-              发货
-            </Button>
-          ) : (
-            <Tag bordered={false}>待发货</Tag>
+          return (
+            <Space size={0}>
+              {isAdmin ? (
+                <Button type="link" size="small" onClick={() => openShip(o)}>
+                  发货
+                </Button>
+              ) : (
+                <Tag bordered={false}>待发货</Tag>
+              )}
+              <Button type="link" size="small" onClick={() => openRefund(o)}>
+                申请退款
+              </Button>
+            </Space>
           )
         }
         if (o.status === 'shipped') {
           return (
-            <Popconfirm
-              title={`确认已收到订单 #${o.id} 的商品？`}
-              onConfirm={() => changeStatus(o.id, ordersApi.confirm, '已确认收货')}
-            >
-              <Button type="link" size="small">
-                确认收货
+            <Space size={0}>
+              <Popconfirm
+                title={`确认已收到订单 #${o.id} 的商品？`}
+                onConfirm={() => changeStatus(o.id, ordersApi.confirm, '已确认收货')}
+              >
+                <Button type="link" size="small">
+                  确认收货
+                </Button>
+              </Popconfirm>
+              <Button type="link" size="small" onClick={() => openRefund(o)}>
+                申请退款
               </Button>
-            </Popconfirm>
+            </Space>
+          )
+        }
+        if (o.status === 'completed') {
+          return (
+            <Button type="link" size="small" onClick={() => openRefund(o)}>
+              申请退款
+            </Button>
           )
         }
         return <Tag bordered={false}>不可操作</Tag>
@@ -477,6 +531,41 @@ export default function OrdersPage() {
             ]}
           >
             <Input placeholder="例如：SF1234567890" />
+          </Form.Item>
+        </Form>
+      </Modal>
+
+      <Modal
+        title={refundTarget ? `订单 #${refundTarget.id} 申请退款` : '申请退款'}
+        open={refundOpen}
+        onOk={submitRefund}
+        confirmLoading={refunding}
+        onCancel={() => setRefundOpen(false)}
+        okText="提交申请"
+        destroyOnHidden
+      >
+        {refundTarget && (
+          <p style={{ marginBottom: 12 }}>
+            订单金额 {yuan(refundTarget.total_cents)}，本次为<strong>整单退款</strong>。
+            管理员审核通过后，订单会变为“已退款”，商品库存自动回补；被驳回或撤销后可以重新申请。
+          </p>
+        )}
+        <Form form={refundForm} layout="vertical">
+          <Form.Item
+            name="reason"
+            label="退款原因"
+            rules={[
+              { required: true, message: '请填写退款原因' },
+              { whitespace: true, message: '退款原因不能为空白' },
+              { max: 200, message: '最多 200 个字符' },
+            ]}
+          >
+            <Input.TextArea
+              rows={3}
+              maxLength={200}
+              showCount
+              placeholder="例如：商品与描述不符，不想要了"
+            />
           </Form.Item>
         </Form>
       </Modal>

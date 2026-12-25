@@ -313,6 +313,31 @@ func (q *Queries) ListOrders(ctx context.Context, arg ListOrdersParams) ([]Order
 	return items, nil
 }
 
+const refundOrder = `-- name: RefundOrder :one
+update orders
+set status = 'refunded', updated_at = now()
+where id = $1 and status in ('paid', 'shipped', 'completed')
+returning id, user_id, total_cents, status, idempotency_key, created_at, updated_at, tracking_no, shipped_at, completed_at
+`
+
+func (q *Queries) RefundOrder(ctx context.Context, id int64) (Order, error) {
+	row := q.db.QueryRow(ctx, refundOrder, id)
+	var i Order
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.TotalCents,
+		&i.Status,
+		&i.IdempotencyKey,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.TrackingNo,
+		&i.ShippedAt,
+		&i.CompletedAt,
+	)
+	return i, err
+}
+
 const shipOrder = `-- name: ShipOrder :one
 update orders
 set status = 'shipped',

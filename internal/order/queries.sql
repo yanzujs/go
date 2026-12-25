@@ -70,6 +70,12 @@ set status = 'completed',
 where id = sqlc.arg('id') and status = 'shipped'
 returning *;
 
+-- name: RefundOrder :one
+update orders
+set status = 'refunded', updated_at = now()
+where id = sqlc.arg('id') and status in ('paid', 'shipped', 'completed')
+returning *;
+
 -- name: InsertOrderEvent :exec
 insert into order_events (order_id, action, actor_user_id, note)
 values (sqlc.arg('order_id'), sqlc.arg('action')::text, sqlc.narg('actor_user_id'), sqlc.arg('note')::text);

@@ -210,10 +210,6 @@ func (h *Handler) list(c *gin.Context) {
 		return
 	}
 
-	f := ListFilter{}
-	f.SortBy = c.Query("sort")
-	f.Order = c.Query("order")
-
 	userID, err := httpx.QueryInt(c, "user_id")
 	if err != nil {
 		httpx.RespondError(c, err)
@@ -229,20 +225,27 @@ func (h *Handler) list(c *gin.Context) {
 		httpx.RespondError(c, err)
 		return
 	}
-	f.UserID, f.Limit, f.Offset = int64(userID), limit, offset
-
 	// 普通用户只能看自己的订单：忽略外部传的 user_id 过滤条件，强制改成自己的 ID。
 	// 管理员不受限，user_id 留空表示查看全部。
+	visibleUserID := int64(userID)
 	if claims.Role != user.RoleAdmin {
-		f.UserID = claims.UserID
+		visibleUserID = claims.UserID
 	}
 
-	page, err := h.svc.List(c.Request.Context(), f)
+	f := ListFilter{
+		SortBy: c.Query("sort"),
+		Order:  c.Query("order"),
+		Limit:  limit,
+		Offset: offset,
+		UserID: visibleUserID,
+	}
+
+	result, err := h.svc.List(c.Request.Context(), f)
 	if err != nil {
 		httpx.RespondError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, page)
+	c.JSON(http.StatusOK, result)
 }
 
 func (h *Handler) get(c *gin.Context) {

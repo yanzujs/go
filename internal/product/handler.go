@@ -31,11 +31,6 @@ func (h *Handler) RegisterAdmin(g *gin.RouterGroup) {
 }
 
 func (h *Handler) list(c *gin.Context) {
-	f := ListFilter{}
-	f.Query = c.Query("q")
-	f.SortBy = c.Query("sort")
-	f.Order = c.Query("order")
-
 	limit, err := httpx.QueryInt(c, "limit")
 	if err != nil {
 		httpx.RespondError(c, err)
@@ -46,21 +41,26 @@ func (h *Handler) list(c *gin.Context) {
 		httpx.RespondError(c, err)
 		return
 	}
-	f.Limit, f.Offset = limit, offset
-
 	categoryID, err := httpx.QueryInt(c, "category_id")
 	if err != nil {
 		httpx.RespondError(c, err)
 		return
 	}
-	f.CategoryID = int64(categoryID)
+	f := ListFilter{
+		Query:      c.Query("q"),
+		SortBy:     c.Query("sort"),
+		Order:      c.Query("order"),
+		Limit:      limit,
+		Offset:     offset,
+		CategoryID: int64(categoryID),
+	}
 
-	page, err := h.svc.List(c.Request.Context(), f)
+	result, err := h.svc.List(c.Request.Context(), f)
 	if err != nil {
 		httpx.RespondError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, page)
+	c.JSON(http.StatusOK, result)
 }
 
 type createRequest struct {

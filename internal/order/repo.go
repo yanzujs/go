@@ -242,6 +242,19 @@ func (r *Repo) Complete(ctx context.Context, id int64) (*Order, error) {
 	}
 	return nil, r.statusConflict(ctx, id)
 }
+ 
+// Refund 把 paid / shipped / completed 的订单置为 refunded（退款审核通过时由退款域调用）。
+// 退款单状态、回补库存和轨迹都在调用方的同一个事务里完成；状态不符时返回 409 领域错误。
+func (r *Repo) Refund(ctx context.Context, id int64) (*Order, error) {
+	row, err := r.q.RefundOrder(ctx, id)
+	if err == nil {
+		return orderFromRow(row), nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return nil, fmt.Errorf("退款订单 %d: %w", id, err)
+	}
+	return nil, r.statusConflict(ctx, id)
+}
 
 // AddEvent 写一条订单轨迹。调用方负责事务，让轨迹和状态变更一起提交/回滚。
 func (r *Repo) AddEvent(ctx context.Context, orderID int64, action string, actorID int64, note string) error {

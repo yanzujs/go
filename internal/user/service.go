@@ -104,7 +104,7 @@ func (s *Service) Get(ctx context.Context, id int64) (*User, error) {
 		return nil, err
 	}
 	s.cache.Set(ctx, u)
-	return u, nil 
+	return u, nil
 }
 
 func (s *Service) Create(ctx context.Context, name string) (*User, error) {
@@ -234,8 +234,7 @@ func (s *Service) CreateBatch(ctx context.Context, names []string) ([]User, erro
 	for i, name := range names {
 		n, err := normalizeName(name)
 		if err != nil {
-			var ve *ValidationError
-			if errors.As(err, &ve) {
+			if ve, ok := errors.AsType[*ValidationError](err); ok {
 				return nil, invalid(fmt.Sprintf("names[%d]", i), ve.Msg)
 			}
 			return nil, err

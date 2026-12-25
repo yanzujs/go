@@ -2,6 +2,7 @@ import {
   AppstoreOutlined,
   LogoutOutlined,
   ProfileOutlined,
+  RollbackOutlined,
   ShoppingOutlined,
   UserOutlined,
 } from '@ant-design/icons'
@@ -34,13 +35,20 @@ const menuItems = [
     label: '订单管理',
     adminOnly: false,
   },
+  {
+    key: '/refunds',
+    icon: <RollbackOutlined />,
+    label: '售后退款',
+    adminOnly: false,
+  },
 ]
 
 const pageMeta: Record<string, { title: string; desc: string }> = {
   '/users': { title: '用户管理', desc: '查看、创建与维护系统账号与角色权限。' },
   '/products': { title: '商品管理', desc: '维护商品信息、价格、库存与上下架状态。' },
   '/categories': { title: '分类管理', desc: '维护商品分类，商品可按分类归类与筛选。' },
-  '/orders': { title: '订单管理', desc: '查看订单、处理支付与取消，跟踪商品明细。' },
+  '/orders': { title: '订单管理', desc: '查看订单、处理支付与取消、发货与确认收货，申请退款并跟踪商品明细。' },
+  '/refunds': { title: '售后退款', desc: '买家查看并撤销自己的退款申请；管理员审核通过或驳回，通过后自动回补库存。' },
 }
 
 export default function AppLayout() {
