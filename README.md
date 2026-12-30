@@ -1,20 +1,20 @@
 # gin-demo
 
 一个用 Go + React 写的电商后台示例项目：后端是 Gin REST API，前端是 Ant Design 管理台，
-覆盖用户、商品、分类、订单、售后退款等业务域。项目重点演示真实项目里常见的后端工程实践：
+覆盖用户、商品、分类、订单、售后退款、商品评价等业务域。项目重点演示真实项目里常见的后端工程实践：
 
-- 分层与依赖倒置（Handler → Service → Repo → sqlc）、统一错误映射
+- 分层与依赖倒置（Handler → Service → Repo → GORM）、统一错误映射
 - JWT 登录、单会话顶号、RBAC、管理员与普通用户的数据归属隔离
-- `version` 乐观锁、事务、原子扣库存、订单状态机、退款审核与库存回补、下单幂等键
+- `version` 乐观锁、事务、原子扣库存、订单状态机、退款审核与库存回补、商品评价与评分汇总、下单幂等键
 - 用户详情缓存（进程内 / Redis）、按 IP 令牌桶限流（进程内 / Redis 共享）
-- 版本化数据库迁移（goose）、sqlc 生成类型安全查询
-- React 管理台：登录/注册、用户/商品/分类/订单/退款管理、亮暗主题
+- 版本化数据库迁移（goose）、GORM 访问 PostgreSQL
+- React 管理台：登录/注册、用户/商品/分类/订单/退款/评价管理、亮暗主题
 
 ## 技术栈
 
 | 层 | 技术 |
 |---|---|
-| 后端 | Go 1.27.4、Gin v1.12、pgx v5 连接池、sqlc、goose、go-redis v9、golang-jwt v5、bcrypt |
+| 后端 | Go 1.27.4、Gin v1.12、GORM v2（PostgreSQL 驱动）、goose、go-redis v9、golang-jwt v5、bcrypt |
 | 数据库 | PostgreSQL（必需）、Redis（可选；配置后共享缓存与共享限流） |
 | 前端 | React 19、TypeScript、Vite 8、Ant Design 6、React Router 7、dayjs |
 
@@ -28,15 +28,14 @@ internal/
   category/                 商品分类 CRUD、乐观锁、按名称搜索
   order/                    订单创建/查询/支付/取消/发货/确认收货、事务、幂等键、状态机、操作轨迹
   refund/                   售后退款申请、管理员审核（通过后改订单状态并回补库存）、事务
+  review/                   商品评价：已完成订单评价、评分汇总、管理员隐藏/恢复与回复
   middleware/               RequestID、访问日志、超时、API Key、鉴权、RBAC、限流
   platform/                 apperr 错误类型、httpx 错误→HTTP 映射、token、page、
-                            db（事务/迁移）、sqlutil
+                            db（内嵌迁移文件、goose 迁移执行）、sqlutil
 web/src/                    React 管理台（api.ts、auth.tsx、theme.tsx、pages/*）
-web/src/pages/              LoginPage / RegisterPage / UsersPage / ProductsPage / CategoriesPage / OrdersPage / RefundsPage
-internal/platform/db/migrations/   数据库迁移（goose）
-internal/*/queries.sql             手写 SQL（sqlc 的输入）
-internal/*/*db/                    sqlc 生成代码，不要手改
-sqlc.yaml                  sqlc 配置
+web/src/pages/              LoginPage / RegisterPage / UsersPage / ProductsPage / CategoriesPage / OrdersPage / RefundsPage / ReviewsPage
+internal/platform/db/migrations/   数据库迁移（goose，应用启动时自动执行）
+internal/*/repo.go                 GORM 数据访问、事务内的 repo、领域错误映射
 ```
 
 ## 快速开始
@@ -157,6 +156,11 @@ Go 服务只提供 API，不托管 `web/dist` 静态文件；生产环境请用 
 | `POST /api/refunds/:id/cancel` | 登录（申请人或管理员） | 撤销待审核申请：`pending → cancelled`，订单状态不变；已处理的申请 409 |
 | `POST /api/refunds/:id/approve` | 管理员 | `{note?}`；`pending → approved`，同一事务里订单变 `refunded`、按明细回补整单库存、写 `refunded` 轨迹 |
 | `POST /api/refunds/:id/reject` | 管理员 | `{note}`（必填驳回原因）；`pending → rejected`，订单状态不变，买家可以重新申请 |
+| `POST /api/orders/:id/reviews` | 登录（订单买家本人） | `{product_id, rating, content}`；只有 `completed` 订单且商品属于该订单时可评价，评分 1–5，内容 1–500 字符；每个订单每种商品只能评价一次（重复 409） |
+| `GET /api/reviews`、`GET /api/reviews/:id` | 登录 | 普通用户只能看自己的评价；管理员可看全部并按 `user_id`、`product_id`、`order_id`、`status`、`rating` 筛选；`sort` 支持 `id/rating/created_at/updated_at` |
+| `GET /api/products/:id/reviews` | 登录 | 某商品已发布的评价（最新在前）+ `average_rating`、`review_count`；隐藏评价不计入 |
+| `PATCH /api/reviews/:id/status` | 管理员 | `{status}`：`published` / `hidden`；隐藏后不出现在商品评价和评分汇总里 |
+| `PATCH /api/reviews/:id/reply` | 管理员 | `{reply}`（1–200 字符）；回复评价，再次提交覆盖之前的回复 |
 | `GET /health` | 公开 | 数据库健康检查 |
 
 补充：
@@ -179,6 +183,8 @@ Go 服务只提供 API，不托管 `web/dist` 静态文件；生产环境请用 
   （订单操作轨迹；`GET /api/orders/:id` 的 `events` 字段按时间顺序返回）
 - `refunds`：`id, order_id, user_id, amount_cents, reason, status(pending/approved/rejected/cancelled), admin_note, handled_by, handled_at, created_at, updated_at`；
   部分唯一索引 `refunds_active_order_uidx (order_id) where status in ('pending', 'approved')` 防止同一订单重复退款
+- `product_reviews`：`id, order_id, product_id, user_id, rating(1–5), content, status(published/hidden), admin_reply, replied_by, replied_at, created_at, updated_at`；
+  唯一约束 `(order_id, product_id)` 保证同一订单里的同一商品只能评价一次
 
 ## 设计说明
 
@@ -217,10 +223,10 @@ Go 服务只提供 API，不托管 `web/dist` 静态文件；生产环境请用 
 ### 售后退款
 
 - 独立领域 `internal/refund`。`refund.Service` 通过窄接口依赖订单域（`order.Repo.Get / Refund / AddEvent`）和商品域（`product.Repo.IncreaseStock`），
-  审核在同一个 pgx 事务里完成。`sqlc.yaml` 里有第五个生成单元 `refunddb`，对应迁移 `00004_refunds.sql`。
+  审核在同一个 GORM 事务里完成（`gorm.DB.Transaction`），对应迁移 `00004_refunds.sql`。
 - 买家（或管理员代为）对 `paid` / `shipped` / `completed` 的订单发起**整单**退款申请；金额和买家归属直接取订单表的
   `total_cents / user_id`，客户端只能填 `reason`（去掉首尾空白后 1–200 字符），不能篡改退款金额。
-- 创建申请用 `insert ... select ... where o.status in ('paid', 'shipped', 'completed')` 一条语句同时校验状态并快照金额；
+- 创建申请在一个 GORM 事务里读取订单的 `total_cents / user_id / status`，确认状态是 `paid/shipped/completed` 后写入；
   部分唯一索引保证同一订单最多一条 `pending`/`approved` 申请，重复申请返回 409。申请被驳回或撤销后可以重新申请，每次都是新退款单。
 - 审核通过（`POST /api/refunds/:id/approve`，管理员）在一个事务里依次：
   1. 条件更新退款单 `pending → approved`（同时抢占这一行，重复/并发审核只有一个成功）；
@@ -233,6 +239,21 @@ Go 服务只提供 API，不托管 `web/dist` 静态文件；生产环境请用 
 - 订单变为 `refunded` 后不能再支付、取消、发货或确认收货，都会返回 409；原有的 `tracking_no / shipped_at / completed_at` 保留为历史记录。
 - 前端新增"售后退款"页（所有登录用户可见）：普通用户看到自己的申请并可撤销；管理员可按状态、订单筛选，通过或驳回（驳回时弹窗填原因）。
   订单页对 `paid/shipped/completed` 订单显示"申请退款"按钮并弹出原因表单，订单详情时间线会显示 `refunded` 轨迹。
+
+### 商品评价
+
+- 独立领域 `internal/review`，迁移 `00005_product_reviews.sql`。同一订单里的每种商品只能评价一次（`(order_id, product_id)` 唯一），评分 1–5 星、内容 1–500 字符。
+- 只有订单买家本人、订单状态为 `completed`、且商品在订单明细里时才能评价；管理员也不能代写评价。
+  service 先读订单给出更明确的 403/409/400；repo 在一个 GORM 事务里用 `SELECT ... FOR UPDATE` 锁住订单行，
+  再校验状态和订单明细后插入，唯一约束兜底并发重复评价（`gorm.ErrDuplicatedKey` → 409）。
+- 订单退款变成 `refunded` 后不能再提交评价；已经存在的评价不会因为退款自动隐藏（需要管理员手动处理）。
+- `GET /api/reviews` 普通用户强制只看自己的评价；管理员可看全部并按 `user_id`、`product_id`、`order_id`、`status`、`rating` 筛选。
+  `GET /api/reviews/:id` 只有管理员或评价作者本人可以访问；隐藏的评价只有管理员和作者能看到。
+- `GET /api/products/:id/reviews` 只返回 `published` 的评价（按提交时间倒序），并同时返回 `average_rating`（四舍五入到 1 位小数）和 `review_count`；
+  平均分和数量也只统计 `published` 的评价，没有评价时为 0。`hidden` 评价不出现在商品评价与评分汇总里。
+- 管理员用 `PATCH /api/reviews/:id/status` 隐藏/恢复展示，用 `PATCH /api/reviews/:id/reply` 回复评价（写入 `admin_reply`、`replied_by`、`replied_at`，再次提交覆盖旧回复）。
+- 前端新增“商品评价”页：普通用户查看自己的评价；管理员可按商品/用户/状态筛选，并回复、隐藏或恢复评价。
+  订单页对本人已完成的订单提供“评价”入口（选择订单里的商品、评分、填写内容）；商品管理页展开每一行可查看平均分和最新 5 条已发布评价。
 
 ### 商品分类
 
@@ -265,8 +286,9 @@ Go 服务只提供 API，不托管 `web/dist` 静态文件；生产环境请用 
 ## 开发提示
 
 - 修改表结构：在 `internal/platform/db/migrations/` 新增编号更大的迁移文件，不要改已经执行过的历史迁移。
-- 修改 SQL：先改 `internal/*/queries.sql`，再运行 `sqlc generate`（配置见 `sqlc.yaml`）。
-  生成目录 `internal/*/*db/` 不要手改。
+- 数据访问在各业务域的 `repo.go`，统一用 GORM：`gorm.DB.Transaction` 管事务，`gorm.Config{TranslateError: true}`
+  把唯一约束 / 外键冲突翻译成 `gorm.ErrDuplicatedKey` / `gorm.ErrForeignKeyViolated`。
+- 表结构不用 GORM AutoMigrate，继续在 `internal/platform/db/migrations/` 写 goose 迁移；应用启动时自动执行。
 - 前端请求封装在 `web/src/api.ts`：自动带 `Authorization` 和（若配置的）`X-API-Key`；
   非登录接口 401 会清本地会话并跳回登录页。
 
@@ -280,6 +302,8 @@ Go 服务只提供 API，不托管 `web/dist` 静态文件；生产环境请用 
 - 售后退款目前只支持**整单全额**退款，不支持部分金额/部分商品、换货或同一订单多次退款；审核通过即为终态。
 - 审核通过即视为商品已退回并回补库存（不管订单此前是 paid、shipped 还是 completed），没有单独的退货物流/收货确认环节。
 - 没有接入真实支付渠道：`approved` 只是订单系统内的记账状态，不会真的原路退款；接入真实支付时需要另加退款流水、对账和失败重试。
+- 商品评价只能对 `completed` 订单发起，提交后不支持修改、删除；管理员只能回复和隐藏/恢复展示。订单退款后不能再新增评价，已有评价不会自动隐藏。
+- 商品评分只统计 `published` 的评价；评价没有图片、匿名、追评等功能，管理员回复只有一条、再次提交会覆盖旧回复。
 - 管理员可以在 API 上修改自己的角色（管理界面刻意隐藏了这一操作，避免把自己锁在门外）。
 - 当前前端在登录时把用户资料缓存在 localStorage；若角色被别的管理员修改，后端权限立即生效，
   但界面菜单要等下一次刷新（`GET /api/users/me`）才会同步。

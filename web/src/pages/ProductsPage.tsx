@@ -7,17 +7,19 @@ import {
   InputNumber,
   Modal,
   Popconfirm,
+  Rate,
   Select,
   Space,
+  Spin,
   Table,
   Tag,
 } from 'antd'
 import type { TableProps } from 'antd'
 import { PlusOutlined } from '@ant-design/icons'
 import dayjs from 'dayjs'
-import { ApiError, categoriesApi, describeError, productsApi } from '../api'
+import { ApiError, categoriesApi, describeError, productsApi, reviewsApi } from '../api'
 import { useAuth } from '../auth'
-import type { Category, Product, ProductStatus } from '../types'
+import type { Category, Product, ProductReviewPage, ProductStatus } from '../types'
 
 interface FormValues {
   name: string
@@ -48,6 +50,10 @@ export default function ProductsPage() {
   const [open, setOpen] = useState(false)
   const [saving, setSaving] = useState(false)
   const [form] = Form.useForm<FormValues>()
+
+  const [expandedReviews, setExpandedReviews] = useState<
+    Record<number, ProductReviewPage | 'loading'>
+  >({})
 
   const reload = useCallback(async () => {
     setLoading(true)
@@ -176,6 +182,60 @@ export default function ProductsPage() {
     }
   }
 
+  const loadProductReviews = async (productId: number) => {
+    setExpandedReviews((prev) => ({ ...prev, [productId]: 'loading' }))
+    try {
+      const res = await reviewsApi.listByProduct(productId, { limit: 5, offset: 0 })
+      setExpandedReviews((prev) => ({ ...prev, [productId]: res }))
+    } catch (e) {
+      message.error(describeError(e))
+      setExpandedReviews((prev) => {
+        const next = { ...prev }
+        delete next[productId]
+        return next
+      })
+    }
+  }
+
+  const renderProductReviews = (p: Product) => {
+    const d = expandedReviews[p.id]
+    if (!d || d === 'loading') return <Spin size="small" />
+    if (d.review_count === 0) {
+      return <span style={{ color: 'rgba(128,128,128,0.9)' }}>暂无评价</span>
+    }
+    return (
+      <div style={{ padding: '4px 8px' }}>
+        <div style={{ marginBottom: 8 }}>
+          <Rate disabled allowHalf value={d.average_rating} style={{ fontSize: 15 }} />
+          <span style={{ marginLeft: 8 }}>
+            {d.average_rating.toFixed(1)} 分 · 共 {d.review_count} 条评价
+          </span>
+        </div>
+        {d.data.map((r) => (
+          <div
+            key={r.id}
+            style={{ padding: '8px 0', borderTop: '1px solid rgba(128,128,128,0.18)' }}
+          >
+            <div>
+              <strong>{r.user_name || `用户 #${r.user_id}`}</strong>{' '}
+              <Rate disabled value={r.rating} style={{ fontSize: 12 }} />{' '}
+              <span style={{ color: 'rgba(128,128,128,0.9)', fontSize: 12 }}>
+                {dayjs(r.created_at).format('YYYY-MM-DD HH:mm')}
+              </span>
+            </div>
+            <div style={{ marginTop: 4, whiteSpace: 'pre-wrap' }}>{r.content}</div>
+            {r.admin_reply && <div style={{ marginTop: 4 }}>商家回复：{r.admin_reply}</div>}
+          </div>
+        ))}
+        {d.review_count > d.data.length && (
+          <div style={{ marginTop: 6, color: 'rgba(128,128,128,0.9)', fontSize: 12 }}>
+            仅显示最新 {d.data.length} 条，共 {d.review_count} 条
+          </div>
+        )}
+      </div>
+    )
+  }
+
   const columns: TableProps<Product>['columns'] = [
     { title: 'ID', dataIndex: 'id', width: 80, sorter: true },
     { title: '名称', dataIndex: 'name', sorter: true },
@@ -273,6 +333,12 @@ export default function ProductsPage() {
         loading={loading}
         columns={columns}
         dataSource={rows}
+        expandable={{
+          expandedRowRender: (p) => renderProductReviews(p),
+          onExpand: (expanded, p) => {
+            if (expanded) void loadProductReviews(p.id)
+          },
+        }}
         onChange={onTableChange}
         pagination={{
           current: page,

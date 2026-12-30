@@ -8,9 +8,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/jackc/pgx/v5/pgxpool"
+	"gorm.io/gorm"
 
-	"gindemo/internal/platform/db"
 	"gindemo/internal/product"
 )
 
@@ -43,7 +42,7 @@ type ProductStore interface {
 }
 
 // TxManager 把"开事务 + 构造事务内的 repo"封装起来。
-// 这样 Service 不直接依赖 pgx，单测里塞一个假实现就能跑。
+// 这样 Service 不直接依赖 GORM，单测里塞一个假实现就能跑。
 type TxManager interface {
 	InTx(ctx context.Context, fn func(products ProductStore, orders Repoer) error) error
 }
@@ -53,21 +52,21 @@ type Service struct {
 	tx    TxManager
 }
 
-func NewService(pool *pgxpool.Pool) *Service {
+func NewService(db *gorm.DB) *Service {
 	return &Service{
-		reads: NewRepo(pool),
-		tx:    &pgTx{pool: pool},
+		reads: NewRepo(db),
+		tx:    &gormTx{db: db},
 	}
 }
 
-// pgTx 是 TxManager 的生产实现：在一个 pgx 事务里构造两个 repo。
-type pgTx struct {
-	pool *pgxpool.Pool
+// gormTx 是 TxManager 的生产实现：在一个 GORM 事务里构造两个 repo。
+type gormTx struct {
+	db *gorm.DB
 }
 
-func (t *pgTx) InTx(ctx context.Context, fn func(ProductStore, Repoer) error) error {
-	return db.InTx(ctx, t.pool, func(q db.Querier) error {
-		return fn(product.NewRepo(q), NewRepo(q))
+func (t *gormTx) InTx(ctx context.Context, fn func(ProductStore, Repoer) error) error {
+	return t.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		return fn(product.NewRepo(tx), NewRepo(tx))
 	})
 }
 

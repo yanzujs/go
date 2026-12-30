@@ -2,11 +2,10 @@ package db
 
 import (
 	"context"
+	"database/sql"
 	"embed"
 	"fmt"
 
-	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/pressly/goose/v3"
 )
 
@@ -19,12 +18,7 @@ var migrations embed.FS
 // Migrate 把尚未执行的迁移按版本顺序应用到数据库。
 // goose 会建 goose_db_version 表记录已执行版本，所以每次启动都可以放心调用。
 // 一个迁移里的 DDL 失败会整体回滚并返回错误，让服务启动失败而不是带病运行。
-func Migrate(ctx context.Context, pool *pgxpool.Pool) error {
-	// goose 使用 database/sql，std lib 适配器把连接借自同一个 pgxpool；
-	// 关闭 sqlDB 不会关闭 pgxpool。
-	sqlDB := stdlib.OpenDBFromPool(pool)
-	defer sqlDB.Close()
-
+func Migrate(ctx context.Context, sqlDB *sql.DB) error {
 	goose.SetBaseFS(migrations)
 	if err := goose.SetDialect("postgres"); err != nil {
 		return fmt.Errorf("设置迁移方言: %w", err)

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"crypto/rand"
+	"database/sql"
 	"encoding/hex"
 	"errors"
 	"log/slog"
@@ -15,7 +16,9 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/jackc/pgx/v5/pgxpool"
+	"gorm.io/driver/postgres"
+	"gorm.io/gorm"
+	gormlogger "gorm.io/gorm/logger"
 
 	"gindemo/internal/category"
 	"gindemo/internal/middleware"
@@ -24,6 +27,7 @@ import (
 	"gindemo/internal/platform/token"
 	"gindemo/internal/product"
 	"gindemo/internal/refund"
+	"gindemo/internal/review"
 	"gindemo/internal/user"
 )
 
@@ -46,26 +50,37 @@ func main() {
 		dsn = defaultDSN
 	}
 
-	// 1. 建连接池（用池，不要用单连接）
+	// 1. 用 GORM 打开数据库（底层是 database/sql 连接池，驱动是 pgx）
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	pool, err := pgxpool.New(ctx, dsn)
+	gdb, err := gorm.Open(postgres.Open(dsn), &gorm.Config{
+		// 开启后，唯一约束 / 外键冲突会被翻译成 gorm.ErrDuplicatedKey / ErrForeignKeyViolated。
+		TranslateError: true,
+		Logger:         gormlogger.Default.LogMode(gormlogger.Warn),
+	})
 	if err != nil {
-		fatal(logger, "创建连接池失败", err)
+		fatal(logger, "连接数据库失败", err)
 	}
-	defer pool.Close()
+	sqlDB, err := gdb.DB()
+	if err != nil {
+		fatal(logger, "获取数据库连接失败", err)
+	}
+	sqlDB.SetMaxOpenConns(25)
+	sqlDB.SetMaxIdleConns(5)
+	sqlDB.SetConnMaxLifetime(30 * time.Minute)
+	defer sqlDB.Close()
 
-	if err := pool.Ping(ctx); err != nil {
+	if err := sqlDB.PingContext(ctx); err != nil {
 		fatal(logger, "连接数据库失败", err)
 	}
 	// 不打印 DSN：URL 里可能带数据库密码。
-	logger.Info("数据库已连接")
+	logger.Info("数据库已连接", "orm", "gorm")
 
 	// 2. 应用版本化迁移：表结构只由 internal/platform/db/migrations 里的 SQL 定义，
 	// 已执行过的版本记录在 goose_db_version 表中，重复启动不会重跑。
 	migrateCtx, cancelMigrate := context.WithTimeout(context.Background(), 30*time.Second)
-	if err := db.Migrate(migrateCtx, pool); err != nil {
+	if err := db.Migrate(migrateCtx, sqlDB); err != nil {
 		cancelMigrate()
 		fatal(logger, "执行数据库迁移失败", err)
 	}
@@ -73,9 +88,9 @@ func main() {
 
 	// 3. 组装依赖：repo → cache → service → handler。
 	// 没有 Spring 那种容器，依赖就是构造函数一行行传进去。
-	repo := user.NewRepo(pool)
-	productRepo := product.NewRepo(pool)
-	categoryRepo := category.NewRepo(pool)
+	repo := user.NewRepo(gdb)
+	productRepo := product.NewRepo(gdb)
+	categoryRepo := category.NewRepo(gdb)
 
 	redisURL := os.Getenv("REDIS_URL")
 	cache, err := user.NewCache(ctx, redisURL)
@@ -94,8 +109,9 @@ func main() {
 	users := user.NewHandler(svc)
 	products := product.NewHandler(product.NewService(productRepo))
 	categories := category.NewHandler(category.NewService(categoryRepo))
-	orders := order.NewHandler(order.NewService(pool))
-	refunds := refund.NewHandler(refund.NewService(pool))
+	orders := order.NewHandler(order.NewService(gdb))
+	refunds := refund.NewHandler(refund.NewService(gdb))
+	reviews := review.NewHandler(review.NewService(gdb))
 
 	// 登录：密钥和有效期都能用环境变量覆盖。
 	// 没配密钥就随机生成——服务能起来，但重启后所有旧 token 都会失效。
@@ -201,6 +217,7 @@ func main() {
 	categories.Register(protected)
 	orders.Register(protected)
 	refunds.Register(protected)
+	reviews.Register(protected)
 
 	// 管理接口再叠一层角色校验：只有 admin 能管理用户、维护商品。
 	admin := protected.Group("", middleware.RequireRole(user.RoleAdmin))
@@ -209,8 +226,9 @@ func main() {
 	categories.RegisterAdmin(admin)
 	orders.RegisterAdmin(admin)
 	refunds.RegisterAdmin(admin)
+	reviews.RegisterAdmin(admin)
 
-	r.GET("/health", health(pool)) // 基础设施探针，不属于任何业务域，留在 main
+	r.GET("/health", health(sqlDB)) // 基础设施探针，不属于任何业务域，留在 main
 
 	// 5. 启动 + 优雅关闭
 	srv := &http.Server{Addr: ":8080", Handler: r}
@@ -297,9 +315,9 @@ func parseTrustedProxies(raw string) []string {
 	return out
 }
 
-func health(pool *pgxpool.Pool) gin.HandlerFunc {
+func health(sqlDB *sql.DB) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		if err := pool.Ping(c.Request.Context()); err != nil {
+		if err := sqlDB.PingContext(c.Request.Context()); err != nil {
 			c.JSON(http.StatusServiceUnavailable, gin.H{"status": "db down", "error": err.Error()})
 			return
 		}

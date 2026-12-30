@@ -105,3 +105,32 @@ export interface Refund {
   created_at: string
   updated_at: string
 }
+
+/** 商品评价状态：published 展示中（计入评分），hidden 被管理员隐藏 */
+export type ReviewStatus = 'published' | 'hidden'
+
+export interface Review {
+  id: number
+  order_id: number
+  product_id: number
+  /** 列表查询 join 出来的商品名 */
+  product_name?: string
+  user_id: number
+  /** 列表查询 join 出来的买家显示名 */
+  user_name?: string
+  /** 1–5 星 */
+  rating: number
+  content: string
+  status: ReviewStatus
+  admin_reply: string
+  replied_by: number | null
+  replied_at: string | null
+  created_at: string
+  updated_at: string
+}
+
+/** 某个商品已发布评价的分页 + 评分汇总 */
+export interface ProductReviewPage extends Page<Review> {
+  average_rating: number
+  review_count: number
+}

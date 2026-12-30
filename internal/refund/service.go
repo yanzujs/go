@@ -8,11 +8,10 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/jackc/pgx/v5/pgxpool"
+	"gorm.io/gorm"
 
 	"gindemo/internal/order"
 	"gindemo/internal/platform/apperr"
-	"gindemo/internal/platform/db"
 	"gindemo/internal/product"
 )
 
@@ -55,22 +54,22 @@ type Service struct {
 	tx     TxManager
 }
 
-func NewService(pool *pgxpool.Pool) *Service {
+func NewService(db *gorm.DB) *Service {
 	return &Service{
-		reads:  NewRepo(pool),
-		orders: order.NewRepo(pool),
-		tx:     &pgTx{pool: pool},
+		reads:  NewRepo(db),
+		orders: order.NewRepo(db),
+		tx:     &gormTx{db: db},
 	}
 }
 
-// pgTx 是 TxManager 的生产实现：在一个 pgx 事务里构造退款、订单、商品三个 repo。
-type pgTx struct {
-	pool *pgxpool.Pool
+// gormTx 是 TxManager 的生产实现：在一个 GORM 事务里构造退款、订单、商品三个 repo。
+type gormTx struct {
+	db *gorm.DB
 }
 
-func (t *pgTx) InTx(ctx context.Context, fn func(Repoer, OrderStore, ProductStore) error) error {
-	return db.InTx(ctx, t.pool, func(q db.Querier) error {
-		return fn(NewRepo(q), order.NewRepo(q), product.NewRepo(q))
+func (t *gormTx) InTx(ctx context.Context, fn func(Repoer, OrderStore, ProductStore) error) error {
+	return t.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		return fn(NewRepo(tx), order.NewRepo(tx), product.NewRepo(tx))
 	})
 }
 

@@ -4,6 +4,7 @@ import {
   ProfileOutlined,
   RollbackOutlined,
   ShoppingOutlined,
+  StarOutlined,
   UserOutlined,
 } from '@ant-design/icons'
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
@@ -41,6 +42,12 @@ const menuItems = [
     label: '售后退款',
     adminOnly: false,
   },
+  {
+    key: '/reviews',
+    icon: <StarOutlined />,
+    label: '商品评价',
+    adminOnly: false,
+  },
 ]
 
 const pageMeta: Record<string, { title: string; desc: string }> = {
@@ -49,6 +56,7 @@ const pageMeta: Record<string, { title: string; desc: string }> = {
   '/categories': { title: '分类管理', desc: '维护商品分类，商品可按分类归类与筛选。' },
   '/orders': { title: '订单管理', desc: '查看订单、处理支付与取消、发货与确认收货，申请退款并跟踪商品明细。' },
   '/refunds': { title: '售后退款', desc: '买家查看并撤销自己的退款申请；管理员审核通过或驳回，通过后自动回补库存。' },
+  '/reviews': { title: '商品评价', desc: '买家在已完成订单中评价商品；管理员可回复、隐藏或恢复展示评价。' },
 }
 
 export default function AppLayout() {

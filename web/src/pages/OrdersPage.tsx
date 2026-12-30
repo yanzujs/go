@@ -7,6 +7,7 @@ import {
   InputNumber,
   Modal,
   Popconfirm,
+  Rate,
   Select,
   Space,
   Spin,
@@ -17,7 +18,7 @@ import {
 import type { TableProps } from 'antd'
 import { DeleteOutlined, PlusOutlined } from '@ant-design/icons'
 import dayjs from 'dayjs'
-import { describeError, ordersApi, productsApi, refundsApi } from '../api'
+import { describeError, ordersApi, productsApi, refundsApi, reviewsApi } from '../api'
 import { useAuth } from '../auth'
 import type { Order, OrderItem, OrderStatus, Product } from '../types'
 
@@ -76,6 +77,18 @@ export default function OrdersPage() {
   const [refundTarget, setRefundTarget] = useState<Order | null>(null)
   const [refunding, setRefunding] = useState(false)
   const [refundForm] = Form.useForm<{ reason: string }>()
+
+  const [reviewOpen, setReviewOpen] = useState(false)
+  const [reviewTarget, setReviewTarget] = useState<Order | null>(null)
+  const [reviewLoading, setReviewLoading] = useState(false)
+  const [reviewSaving, setReviewSaving] = useState(false)
+  const [reviewItems, setReviewItems] = useState<OrderItem[]>([])
+  const [reviewedIds, setReviewedIds] = useState<number[]>([])
+  const [reviewForm] = Form.useForm<{
+    product_id: number
+    rating: number
+    content: string
+  }>()
 
   // 幂等键：打开弹窗时生成一次，提交失败重试沿用同一个，
   // 成功后换新的。这样双击/网络重试在服务端只会落一张单。
@@ -231,6 +244,66 @@ export default function OrdersPage() {
     }
   }
 
+  const openReview = async (o: Order) => {
+    setReviewTarget(o)
+    setReviewItems([])
+    setReviewedIds([])
+    reviewForm.resetFields()
+    reviewForm.setFieldsValue({ rating: 5 })
+    setReviewOpen(true)
+    setReviewLoading(true)
+    try {
+      const [detail, existing] = await Promise.all([
+        ordersApi.get(o.id),
+        reviewsApi.list({ order_id: o.id, limit: 100 }),
+      ])
+      const items = detail.items ?? []
+      const reviewed = existing.data.map((r) => r.product_id)
+      setReviewItems(items)
+      setReviewedIds(reviewed)
+      const first = items.find((it) => !reviewed.includes(it.product_id))
+      reviewForm.setFieldsValue({ product_id: first?.product_id, rating: 5 })
+    } catch (e) {
+      message.error(describeError(e))
+      setReviewOpen(false)
+    } finally {
+      setReviewLoading(false)
+    }
+  }
+
+  const submitReview = async () => {
+    if (!reviewTarget) return
+    let values: { product_id: number; rating: number; content: string }
+    try {
+      values = await reviewForm.validateFields()
+    } catch {
+      return
+    }
+
+    setReviewSaving(true)
+    try {
+      await reviewsApi.create(reviewTarget.id, values)
+      message.success('评价已提交')
+      setReviewOpen(false)
+      await reload()
+    } catch (e) {
+      message.error(describeError(e))
+    } finally {
+      setReviewSaving(false)
+    }
+  }
+
+  const reviewProductOptions = reviewItems.map((it) => {
+    const reviewed = reviewedIds.includes(it.product_id)
+    return {
+      value: it.product_id,
+      label: `${it.product_name} ×${it.quantity}${reviewed ? ' · 已评价' : ''}`,
+      disabled: reviewed,
+    }
+  })
+  const allReviewed =
+    reviewItems.length > 0 && reviewItems.every((it) => reviewedIds.includes(it.product_id))
+
   const productOptions = products.map((p) => ({
     value: p.id,
     label: `${p.name}  ${yuan(p.price_cents)}  库存 ${p.stock}`,
@@ -339,9 +412,16 @@ export default function OrdersPage() {
         }
         if (o.status === 'completed') {
           return (
-            <Button type="link" size="small" onClick={() => openRefund(o)}>
-              申请退款
-            </Button>
+            <Space size={0}>
+              <Button type="link" size="small" onClick={() => openRefund(o)}>
+                申请退款
+              </Button>
+              {o.user_id === user?.id && (
+                <Button type="link" size="small" onClick={() => void openReview(o)}>
+                  评价
+                </Button>
+              )}
+            </Space>
           )
         }
         return <Tag bordered={false}>不可操作</Tag>
@@ -568,6 +648,61 @@ export default function OrdersPage() {
             />
           </Form.Item>
         </Form>
+      </Modal>
+
+      <Modal
+        title={reviewTarget ? `订单 #${reviewTarget.id} 评价商品` : '评价商品'}
+        open={reviewOpen}
+        onOk={submitReview}
+        confirmLoading={reviewSaving}
+        onCancel={() => setReviewOpen(false)}
+        okText="提交评价"
+        okButtonProps={{ disabled: reviewLoading || allReviewed }}
+        destroyOnHidden
+      >
+        {reviewLoading ? (
+          <div style={{ textAlign: 'center', padding: '24px 0' }}>
+            <Spin />
+          </div>
+        ) : allReviewed ? (
+          <p>这个订单里的商品都已经评价过了，可在“商品评价”页查看。</p>
+        ) : (
+          <Form form={reviewForm} layout="vertical">
+            <Form.Item
+              name="product_id"
+              label="评价商品"
+              rules={[{ required: true, message: '请选择要评价的商品' }]}
+            >
+              <Select placeholder="选择订单里的商品" options={reviewProductOptions} />
+            </Form.Item>
+            <Form.Item
+              name="rating"
+              label="评分"
+              rules={[{ required: true, message: '请选择评分' }]}
+            >
+              <Rate />
+            </Form.Item>
+            <Form.Item
+              name="content"
+              label="评价内容"
+              rules={[
+                { required: true, message: '请填写评价内容' },
+                { whitespace: true, message: '评价内容不能为空白' },
+                { max: 500, message: '最多 500 个字符' },
+              ]}
+            >
+              <Input.TextArea
+                rows={3}
+                maxLength={500}
+                showCount
+                placeholder="说说这个商品的使用感受"
+              />
+            </Form.Item>
+            <p style={{ color: 'rgba(128,128,128,0.9)', fontSize: 12, marginBottom: 0 }}>
+              每个订单里的每种商品只能评价一次，提交后暂不支持修改。
+            </p>
+          </Form>
+        )}
       </Modal>
     </>
   )

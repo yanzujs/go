@@ -15,6 +15,7 @@ import ProductsPage from './pages/ProductsPage'
 import CategoriesPage from './pages/CategoriesPage'
 import OrdersPage from './pages/OrdersPage'
 import RefundsPage from './pages/RefundsPage'
+import ReviewsPage from './pages/ReviewsPage'
 
 // 主题色板要通过 ConfigProvider 传给 antd，所以拆一层组件在 ThemeProvider 内部读 mode。
 function ThemedRoot() {
@@ -55,6 +56,7 @@ function ThemedRoot() {
                 <Route path="/products" element={<ProductsPage />} />
                 <Route path="/orders" element={<OrdersPage />} />
                 <Route path="/refunds" element={<RefundsPage />} />
+                <Route path="/reviews" element={<ReviewsPage />} />
                 <Route path="*" element={<Navigate to="/users" replace />} />
               </Route>
             </Routes>

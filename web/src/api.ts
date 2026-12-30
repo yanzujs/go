@@ -1,5 +1,17 @@
 import { clearSession, getToken, saveAuthNotice } from './session'
-import type { Category, LoginResult, Order, Page, Product, ProductStatus, Refund, User } from './types'
+import type {
+  Category,
+  LoginResult,
+  Order,
+  Page,
+  Product,
+  ProductReviewPage,
+  ProductStatus,
+  Refund,
+  Review,
+  ReviewStatus,
+  User,
+} from './types'
 
 export interface ListParams {
   q?: string
@@ -203,5 +215,43 @@ export const refundsApi = {
     request<Refund>(`/api/refunds/${id}/reject`, {
       method: 'POST',
       body: JSON.stringify({ note }),
+    }),
+}
+
+export const reviewsApi = {
+  // 普通用户只会拿到自己的评价；管理员会拿到全部，并可筛选
+  list: (
+    p: ListParams & {
+      user_id?: number
+      product_id?: number
+      order_id?: number
+      rating?: number
+      status?: string
+    },
+  ) => request<Page<Review>>(`/api/reviews${buildQuery({ ...p })}`),
+  get: (id: number) => request<Review>(`/api/reviews/${id}`),
+  // 买家对已完成订单里的商品提交评价（同一订单同一商品只能评价一次）
+  create: (
+    orderId: number,
+    input: { product_id: number; rating: number; content: string },
+  ) =>
+    request<Review>(`/api/orders/${orderId}/reviews`, {
+      method: 'POST',
+      body: JSON.stringify(input),
+    }),
+  // 某商品已发布的评价 + 平均分/评价数
+  listByProduct: (productId: number, p: { limit?: number; offset?: number }) =>
+    request<ProductReviewPage>(`/api/products/${productId}/reviews${buildQuery({ ...p })}`),
+  // 管理员：隐藏 / 恢复展示
+  setStatus: (id: number, status: ReviewStatus) =>
+    request<Review>(`/api/reviews/${id}/status`, {
+      method: 'PATCH',
+      body: JSON.stringify({ status }),
+    }),
+  // 管理员：回复评价
+  reply: (id: number, reply: string) =>
+    request<Review>(`/api/reviews/${id}/reply`, {
+      method: 'PATCH',
+      body: JSON.stringify({ reply }),
     }),
 }
